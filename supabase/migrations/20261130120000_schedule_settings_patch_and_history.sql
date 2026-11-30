@@ -155,7 +155,7 @@ BEGIN
     END IF;
 
     IF op->>'op' = 'delete' THEN
-      IF v IS NOT NULL THEN v := v #- path; END IF;
+      IF jsonb_typeof(v) IN ('object', 'array') THEN v := v #- path; END IF;
       CONTINUE;
     END IF;
 
