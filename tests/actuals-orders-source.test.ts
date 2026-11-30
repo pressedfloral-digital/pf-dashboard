@@ -1,0 +1,52 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { planOrdersSource } from '../src/lib/actualsOrdersSource.ts';
+
+const base = { actualOrders: 0, ordersEdited: false, isAdmin: false };
+
+test('typing an order count locks the row so the sync never overwrites it', () => {
+  const plan = planOrdersSource({ ...base, department: 'design', existing: null, actualOrders: 12, ordersEdited: true });
+  assert.deepEqual(plan, { needsAdmin: false, ordersSource: 'manual' });
+});
+
+test('retyping the same count on an unsynced row still locks it', () => {
+  const existing = { actual_orders: 0, orders_source: 'auto', synced_orders: null };
+  const plan = planOrdersSource({ ...base, department: 'design', existing, actualOrders: 0, ordersEdited: true });
+  assert.equal(plan.ordersSource, 'manual');
+});
+
+test('a manager can enter orders on a Resin row an hours-only edit labelled auto', () => {
+  // The Nov 16 2026 Resin rows: created by an hours-only save, never synced.
+  const existing = { actual_orders: 0, orders_source: 'auto', synced_orders: null };
+  const plan = planOrdersSource({ ...base, department: 'Resin', existing, actualOrders: 40, ordersEdited: true });
+  assert.deepEqual(plan, { needsAdmin: false, ordersSource: 'manual' });
+});
+
+test('a new Resin row from an hours-only edit is manual, since Resin is never synced', () => {
+  const plan = planOrdersSource({ ...base, department: 'Resin', existing: null });
+  assert.equal(plan.ordersSource, 'manual');
+});
+
+test('a new synced-department row from an hours-only edit stays auto so the sync fills orders', () => {
+  const plan = planOrdersSource({ ...base, department: 'preservation', existing: null });
+  assert.equal(plan.ordersSource, 'auto');
+});
+
+test('an hours-only edit keeps a manual row manual', () => {
+  const existing = { actual_orders: 9, orders_source: 'manual', synced_orders: 7 };
+  const plan = planOrdersSource({ ...base, department: 'design', existing, actualOrders: 9 });
+  assert.equal(plan.ordersSource, 'manual');
+});
+
+test('only an admin can change a count the sync wrote', () => {
+  const existing = { actual_orders: 20, orders_source: 'auto', synced_orders: 20 };
+  const args = { ...base, department: 'design', existing, actualOrders: 25, ordersEdited: true };
+  assert.equal(planOrdersSource(args).needsAdmin, true);
+  assert.deepEqual(planOrdersSource({ ...args, isAdmin: true }), { needsAdmin: false, ordersSource: 'manual' });
+});
+
+test('a non-admin retyping a synced count leaves it sync-owned', () => {
+  const existing = { actual_orders: 20, orders_source: 'auto', synced_orders: 20 };
+  const plan = planOrdersSource({ ...base, department: 'design', existing, actualOrders: 20, ordersEdited: true });
+  assert.deepEqual(plan, { needsAdmin: false, ordersSource: 'auto' });
+});

@@ -118,6 +118,10 @@ export function HistoricalsSection({ department, location, members, ordersLabel,
   const [hoursDraft, setHoursDraft] = useState<{ key: string; text: string } | null>(null);
   const [managerHours, setManagerHours] = useState<Record<string, number>>({});
   const saveTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  // Whether the orders cell was typed in since the last save, per cell — the
+  // debounce can fold an orders edit and an hours edit into one request.
+  const ordersTouched = useRef<Record<string, boolean>>({});
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const [receivedEdits, setReceivedEdits] = useState<Record<string, number>>({});
   const [savingReceived, setSavingReceived] = useState<string | null>(null);
@@ -297,17 +301,35 @@ export function HistoricalsSection({ department, location, members, ordersLabel,
     const updated = { hours: existing.hours, orders: existing.orders, [field]: val };
     setLocalEdits(prev => ({ ...prev, [weekOf]: { ...(prev[weekOf] ?? {}), [name]: updated } }));
     const key = `${weekOf}:${name}`;
+    if (field === 'orders') ordersTouched.current[key] = true;
     if (saveTimers.current[key]) clearTimeout(saveTimers.current[key]);
     saveTimers.current[key] = setTimeout(async () => {
       setSavingKey(key);
+      const ordersEdited = ordersTouched.current[key] ?? false;
+      delete ordersTouched.current[key];
+      let error: string | null = null;
       try {
-        await fetch('/api/actuals', {
+        const res = await fetch('/api/actuals', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ type: 'team', location, weekOf, department: actualsDept, memberName: name, actualHours: updated.hours, actualOrders: updated.orders }),
+          body: JSON.stringify({ type: 'team', location, weekOf, department: actualsDept, memberName: name, actualHours: updated.hours, actualOrders: updated.orders, ordersEdited }),
         });
-        // No refresh() — localEdits already reflects the change, avoids disrupting input focus
-      } catch {}
+        if (!res.ok) error = (await res.json().catch(() => null))?.error ?? `Save failed (${res.status})`;
+        // No refresh() on success — localEdits already reflects the change, avoids disrupting input focus
+      } catch {
+        error = 'Save failed — check your connection';
+      }
+      if (error) {
+        // Show the saved value again rather than a number that didn't save.
+        setLocalEdits(prev => {
+          const week = { ...(prev[weekOf] ?? {}) };
+          delete week[name];
+          return { ...prev, [weekOf]: week };
+        });
+        setSaveError(`${name}, week of ${fmtWeek(weekOf)}: ${error}`);
+      } else {
+        setSaveError(null);
+      }
       setSavingKey(null);
     }, 800);
   }
@@ -526,6 +548,9 @@ export function HistoricalsSection({ department, location, members, ordersLabel,
           </div>
           <div className="flex items-center gap-3">
             {savingKey && <span className="text-xs text-slate-400 italic">Saving…</span>}
+            {!savingKey && saveError && (
+              <span role="alert" className="text-xs font-medium text-red-600">Not saved — {saveError}</span>
+            )}
             {canAdjustLocation && department !== 'resin' && (
               <button
                 type="button"
