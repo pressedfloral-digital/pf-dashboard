@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@clerk/nextjs/server';
 import { pfGet, pfGetAll, fmtDate } from '@/lib/pf-api';
+import { weeklyReportLineKeyer } from '@/lib/weeklyReportLineKey';
 
 export const maxDuration = 120;
 
@@ -49,6 +50,7 @@ function localDay(iso: string, location: string): string {
 }
 
 interface WeeklyReportItem {
+  orderProductUuid?:   string;
   orderNumber?:        string | number;
   shopifyOrderNumber?: string | number;
   variantTitle?:       string;
@@ -56,7 +58,6 @@ interface WeeklyReportItem {
   location?:           string;
   orderDateUpdated?:   string | null;
   originalOrderDate?:  string;
-  uuid?:               string;
   tags?:               string;
 }
 
@@ -87,7 +88,7 @@ async function loadQueue(location: string): Promise<Queue> {
   }
 
   const byEntered: Queue = { received: {}, pressed: {}, c2: {}, c3: {} };
-  const seen = new Set<string>();
+  const lineKey = weeklyReportLineKeyer();
   const orderLocation = new Map<string, string>();
   for (let i = 0; i < paths.length; i += 6) {
     const results = await pfGetAll<WeeklyReportItem[]>(paths.slice(i, i + 6));
@@ -98,9 +99,7 @@ async function loadQueue(location: string): Promise<Queue> {
         const key = STATUS_TO_CHECK[item.status as keyof typeof STATUS_TO_CHECK];
         if (!key || resolveLocation(item) !== location) return;
         const num = String(item.orderNumber ?? item.shopifyOrderNumber ?? '');
-        const id = item.uuid ?? `${num}|${item.variantTitle ?? ''}`;
-        if (!num || seen.has(id)) return;
-        seen.add(id);
+        if (!num || lineKey(num, item) === null) return;
         const stamp = item.orderDateUpdated ?? item.originalOrderDate;
         if (!stamp) return;
         const day = localDay(stamp, location);

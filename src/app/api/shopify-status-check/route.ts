@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { auth } from '@clerk/nextjs/server';
 import { pfGetAll, fmtDate } from '@/lib/pf-api';
+import { weeklyReportLineKeyer } from '@/lib/weeklyReportLineKey';
 
 export const maxDuration = 120;
 
@@ -22,6 +23,7 @@ const STATUS_LABELS: Record<string, string> = {
 };
 
 interface WeeklyReportItem {
+  orderProductUuid?: string;
   orderNumber?: string | number;
   shopifyOrderNumber?: string | number;
   orderName?: string;
@@ -97,7 +99,8 @@ export async function GET(req: Request) {
       );
     }
 
-    const seen = new Set<string>();
+    // One entry per order product, identical lines included.
+    const lineKey = weeklyReportLineKeyer();
     const pfOrders: {
       num: string;
       shopifyName: string;
@@ -120,9 +123,8 @@ export async function GET(req: Request) {
           if (!item.status) return;
           const num = String(item.orderNumber ?? item.shopifyOrderNumber ?? '');
           if (!num) return;
-          const id = `${num}|${item.variantTitle ?? ''}`;
-          if (seen.has(id)) return;
-          seen.add(id);
+          const id = lineKey(num, item);
+          if (id === null) return;
           pfOrders.push({
             num,
             shopifyName: `#${num}`,
