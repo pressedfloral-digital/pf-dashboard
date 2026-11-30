@@ -162,7 +162,7 @@ type BS = ReturnType<typeof useBloomStock>;
 // ─── Page ──────────────────────────────────────────────────────────────────────
 
 export default function BloomStockPage({ canEdit, canViewCPO }: { canEdit: boolean; canViewCPO: boolean }) {
-  const { settings, loading, saveState, saveError, update } = useScheduleSettings('Utah', canEdit);
+  const { settings, loading, ready, loadError, reload, saveState, saveError, update } = useScheduleSettings('Utah', canEdit);
   const { holidays } = usePaidHolidays();
   const bs = useBloomStock(settings, update, holidays);
   const queue = useBloomStockQueue();
@@ -215,7 +215,10 @@ export default function BloomStockPage({ canEdit, canViewCPO }: { canEdit: boole
   // was entered by hand.
   const autoRan = useRef(false);
   useEffect(() => {
-    if (loading || !canEdit || autoRan.current) return;
+    // `ready`, not just !loading: after a failed load the roster here is
+    // DEFAULT_BLOOM_STOCK_ROSTER, and refreshing ratios on it would save the
+    // defaults over the real roster.
+    if (!ready || !canEdit || autoRan.current) return;
     const thisWeek = isoMonday(0);
     if (!bs.roster.some(m => m.ratioUpdatedWeek !== thisWeek)) return;
     autoRan.current = true;
@@ -230,7 +233,7 @@ export default function BloomStockPage({ canEdit, canViewCPO }: { canEdit: boole
       });
       if (changed) bs.setRoster(next);
     }).catch(() => {});
-  }, [loading, canEdit, bs, historicalRatios]);
+  }, [ready, canEdit, bs, historicalRatios]);
 
   return (
     <div className="space-y-6">
@@ -242,6 +245,12 @@ export default function BloomStockPage({ canEdit, canViewCPO }: { canEdit: boole
         <div className="flex items-center gap-3 text-xs">
           <span className="text-slate-500" title="Blended from each person's ratio on the roster">Team ratio <span className="font-semibold text-slate-700">{bs.ratio ?? '—'}</span> hrs / item</span>
           {loading && <span className="text-slate-400 italic">Loading…</span>}
+          {loadError && (
+            <span className=" text-red-600 font-medium">
+              {loadError}{' '}
+              <button type="button" onClick={reload} className="underline hover:text-red-800">Retry</button>
+            </span>
+          )}
           {saveState === 'saving' && <span className="text-slate-400">Saving…</span>}
           {saveState === 'saved' && <span className="text-green-600">✓ Saved</span>}
           {saveState === 'error' && <span className="text-red-500">{saveError ?? 'Save failed'}</span>}

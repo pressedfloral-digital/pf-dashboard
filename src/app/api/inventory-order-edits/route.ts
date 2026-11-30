@@ -2,11 +2,13 @@ import { NextRequest, NextResponse } from 'next/server';
 import { auth, currentUser } from '@clerk/nextjs/server';
 import { supabase } from '@/lib/supabase';
 import { ORDER_EDITS_KEY, type OrderEdits } from '@/lib/katanaPlan';
+import type { SettingsOp } from '@/lib/settingsPatch';
+import { applySettingsPatch } from '@/lib/settingsPatchServer';
 
 // Hand edits to the Inventory tab's order list, stored per location in
 // schedule_settings under ORDER_EDITS_KEY. Each request changes one item and
-// re-reads the saved edits first, so two people editing different items
-// don't overwrite each other. Admins and that location's GM/manager only —
+// applies just that item's change atomically, so two people editing
+// different items don't overwrite each other. Admins and that location's GM/manager only —
 // the same rule as creating Katana purchase orders.
 
 interface Body {
@@ -36,32 +38,24 @@ export async function POST(req: NextRequest) {
     || ((profile?.role === 'general_manager' || profile?.role === 'manager') && profile?.location === location);
   if (!canEdit) return NextResponse.json({ error: `You don't have permission to edit ${location}'s order list` }, { status: 403 });
 
-  const { data: row, error: readError } = await supabase
-    .from('schedule_settings')
-    .select('value')
-    .eq('location', location)
-    .eq('key', ORDER_EDITS_KEY)
-    .maybeSingle();
-  if (readError) return NextResponse.json({ error: readError.message }, { status: 500 });
-
-  const edits: OrderEdits = { ...((row?.value as OrderEdits | null) ?? {}) };
+  // Only this item's entry is written, as one atomic change, so two people
+  // editing different items at once both land.
   const key = String(body.variantId);
+  let op: SettingsOp;
   if (body.action === 'reset') {
-    delete edits[key];
+    op = { op: 'delete', path: [key] };
   } else {
     const user = await currentUser();
     const by = user?.fullName || user?.primaryEmailAddress?.emailAddress || 'dashboard user';
-    edits[key] = body.action === 'remove'
+    op = { op: 'set', path: [key], value: body.action === 'remove'
       ? { removed: true, by, at: new Date().toISOString() }
-      : { qty: Math.round(qty * 10000) / 10000, by, at: new Date().toISOString() };
+      : { qty: Math.round(qty * 10000) / 10000, by, at: new Date().toISOString() } };
   }
 
-  const { error } = await supabase
-    .from('schedule_settings')
-    .upsert(
-      { location, key: ORDER_EDITS_KEY, value: edits, updated_by: userId, updated_at: new Date().toISOString() },
-      { onConflict: 'location,key' },
-    );
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  return NextResponse.json(edits);
+  try {
+    const saved = await applySettingsPatch(supabase, { location, key: ORDER_EDITS_KEY, ops: [op], updatedBy: userId });
+    return NextResponse.json((saved.value as OrderEdits | null) ?? {});
+  } catch (e) {
+    return NextResponse.json({ error: e instanceof Error ? e.message : 'Save failed' }, { status: 500 });
+  }
 }
