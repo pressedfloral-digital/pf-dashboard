@@ -90,27 +90,37 @@ function useBloomStock(settings: ScheduleSettings, update: (k: keyof ScheduleSet
     roster.reduce((t, m) => t + weekHours(m, isoMonday(w), w === 0 ? todayIdx() : 0), 0)
   ), [roster, weekHours]);
 
-  // Each person's own ratio turns their hours into items; someone with no
-  // ratio yet adds no capacity.
-  const ratioOf = (m: BloomStockMember) => (m.ratio && m.ratio > 0 ? m.ratio : null);
+  // Each person's ratio turns their hours into items; someone with no ratio
+  // yet adds no capacity. Two ratios: itemsOf (the set ratio) is the item
+  // GOAL for a shift, and only changes when someone edits it or clicks ↻.
+  // Forecasts (capacity, queue finish dates, team ratio) use recent pace
+  // first — refreshed automatically each week — via paceOf/forecastItemsOf.
+  const paceOf = (m: BloomStockMember) => {
+    const r = m.recentRatio && m.recentRatio > 0 ? m.recentRatio : m.ratio;
+    return r && r > 0 ? r : null;
+  };
   const itemsOf = useCallback((m: BloomStockMember, hours: number) => {
     const r = m.ratio && m.ratio > 0 ? m.ratio : null;
     return r && hours > 0 ? hours / r : 0;
   }, []);
+  const forecastItemsOf = useCallback((m: BloomStockMember, hours: number) => {
+    const r = m.recentRatio && m.recentRatio > 0 ? m.recentRatio : m.ratio && m.ratio > 0 ? m.ratio : null;
+    return r && hours > 0 ? hours / r : 0;
+  }, []);
   const itemsByWeek = useMemo(() => Array.from({ length: WEEKS }, (_, w) =>
-    roster.reduce((t, m) => t + itemsOf(m, weekHours(m, isoMonday(w), w === 0 ? todayIdx() : 0)), 0)
-  ), [roster, weekHours, itemsOf]);
+    roster.reduce((t, m) => t + forecastItemsOf(m, weekHours(m, isoMonday(w), w === 0 ? todayIdx() : 0)), 0)
+  ), [roster, weekHours, forecastItemsOf]);
   // Blended team ratio (standard hours ÷ the items they produce) — only for
   // turning item counts back into hours in summaries.
   const ratio = (() => {
     let h = 0, items = 0;
     for (const m of roster) {
-      const r = ratioOf(m);
+      const r = paceOf(m);
       const std = (m.standardWeeklyHours ?? []).reduce((a, b) => a + (b || 0), 0);
       if (r && std > 0) { h += std; items += std / r; }
     }
     if (items > 0) return Math.round((h / items) * 100) / 100;
-    const rs = roster.map(ratioOf).filter((x): x is number => !!x);
+    const rs = roster.map(paceOf).filter((x): x is number => !!x);
     return rs.length ? Math.round((rs.reduce((a, b) => a + b, 0) / rs.length) * 100) / 100 : null;
   })();
 
@@ -129,9 +139,9 @@ function useBloomStock(settings: ScheduleSettings, update: (k: keyof ScheduleSet
     const maxDay = WEEKS * 7;
     const capOn = (d: number) => {
       const wk = isoMonday(Math.floor(d / 7));
-      return roster.reduce((t, m) => t + itemsOf(m, dayHours(m, wk, d % 7).hours), 0);
+      return roster.reduce((t, m) => t + forecastItemsOf(m, dayHours(m, wk, d % 7).hours), 0);
     };
-    if (!roster.some(m => ratioOf(m))) return out;
+    if (!roster.some(m => paceOf(m))) return out;
     day = startDay; left = capOn(day);
     for (const it of queue) {
       let need = it.quantity;
@@ -142,7 +152,7 @@ function useBloomStock(settings: ScheduleSettings, update: (k: keyof ScheduleSet
       out.set(it.lineItemId, need > 1e-9 ? null : addDaysIso(isoMonday(0), day));
     }
     return out;
-  }, [roster, dayHours, itemsOf]);
+  }, [roster, dayHours, forecastItemsOf]);
 
   return {
     roster, daily, ratio, scenarios, deadline, weeklyEstimates, dayHours, weekHours, hoursByWeek, itemsOf, itemsByWeek, estimateFinish,
@@ -204,15 +214,15 @@ export default function BloomStockPage({ canEdit, canViewCPO }: { canEdit: boole
     setRefreshingId(m.id);
     try {
       const r = (await historicalRatios()).get(m.name);
-      if (r) bs.setRoster(bs.roster.map(x => (x.id === m.id ? { ...x, ratio: r, ratioUpdatedWeek: isoMonday(0) } : x)));
+      if (r) bs.setRoster(bs.roster.map(x => (x.id === m.id ? { ...x, ratio: r, recentRatio: r, ratioUpdatedWeek: isoMonday(0) } : x)));
       else window.alert(`No Bloom Stock Historicals for ${m.name} in the last ${RATIO_WEEKS} weeks yet — log their hours and finished orders first.`);
     } finally { setRefreshingId(null); }
   }
 
-  // Weekly automatic refresh: the first time someone who can edit opens this
-  // tab in a new week, anyone with enough recent history gets their ratio
-  // updated to the trailing average. People without history keep whatever
-  // was entered by hand.
+  // Weekly automatic refresh of recent PACE: the first time someone who can
+  // edit opens this tab in a new week, anyone with enough recent history gets
+  // recentRatio set to the trailing average (forecasts use it). Their set
+  // ratio — and so their shift goals — only changes by hand or with ↻.
   const autoRan = useRef(false);
   useEffect(() => {
     // `ready`, not just !loading: after a failed load the roster here is
@@ -229,7 +239,7 @@ export default function BloomStockPage({ canEdit, canViewCPO }: { canEdit: boole
         const r = ratios.get(m.name);
         if (!r) return m;
         changed = true;
-        return { ...m, ratio: r, ratioUpdatedWeek: thisWeek };
+        return { ...m, recentRatio: r, ratioUpdatedWeek: thisWeek };
       });
       if (changed) bs.setRoster(next);
     }).catch(() => {});
@@ -243,7 +253,7 @@ export default function BloomStockPage({ canEdit, canViewCPO }: { canEdit: boole
           <p className="text-xs text-slate-500">Handprint, Paw Print, Footprint frames &amp; Bloom Arrangement Recreations. No drying stage — worked oldest order date first.</p>
         </div>
         <div className="flex items-center gap-3 text-xs">
-          <span className="text-slate-500" title="Blended from each person's ratio on the roster">Team ratio <span className="font-semibold text-slate-700">{bs.ratio ?? '—'}</span> hrs / item</span>
+          <span className="text-slate-500" title="Blended from each person's recent pace (or their set ratio if there's no recent history)">Team ratio <span className="font-semibold text-slate-700">{bs.ratio ?? '—'}</span> hrs / item</span>
           {loading && <span className="text-slate-400 italic">Loading…</span>}
           {loadError && (
             <span className=" text-red-600 font-medium">
@@ -1285,8 +1295,10 @@ function RosterPanel({ bs, canEdit, holidays, visibleRoster, inactiveCount, show
                     ) : <span className="w-full text-center text-sm">{m.ratio ?? '—'}</span>}
                     {canEdit && (
                       <button onClick={() => onRefreshRatio(m)} disabled={refreshingId === m.id}
-                        title={`Update ratio from last ${RATIO_WEEKS} weeks of Historicals${m.ratioUpdatedWeek ? ` (auto-updated wk of ${fmtShort(m.ratioUpdatedWeek)})` : ''}`}
-                        className="text-slate-300 hover:text-indigo-500 transition-colors text-sm shrink-0">{refreshingId === m.id ? '…' : '↻'}</button>
+                        title={m.recentRatio && m.ratio && Math.abs(m.recentRatio - m.ratio) >= 0.01
+                          ? `Recent pace (last ${RATIO_WEEKS} weeks${m.ratioUpdatedWeek ? `, as of wk of ${fmtShort(m.ratioUpdatedWeek)}` : ''}): ${m.recentRatio.toFixed(2)}. Click to make it this person's ratio, which also sets their shift goals.`
+                          : `Update ratio from last ${RATIO_WEEKS} weeks of Historicals. This also sets their shift goals.`}
+                        className={`${m.recentRatio && m.ratio && Math.abs(m.recentRatio - m.ratio) >= 0.01 ? 'text-indigo-500' : 'text-slate-300'} hover:text-indigo-600 transition-colors text-sm shrink-0`}>{refreshingId === m.id ? '…' : '↻'}</button>
                     )}
                   </div>
                   <span className="text-center text-sm font-medium text-slate-700">

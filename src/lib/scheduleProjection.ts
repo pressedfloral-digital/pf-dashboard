@@ -28,8 +28,8 @@ export function normalizeRole(role: unknown): RatioTier {
 //   ffRoster:     { [id]: { ratio, rate, name, payType?, annualSalary? } }
 //   designHours / presHours / ffHours: { [memberId]: { [isoMonday]: hours } }
 
-export interface DesignRosterEntry  { ratio: number; payType?: string; hourlyRate?: number; annualSalary?: number; name: string; isManager?: boolean; role?: RatioTier; standardTotalWeeklyHours?: number[]; standardWeeklyHours?: number[]; startDate?: string; endDate?: string; scheduleRules?: ScheduleRule[]; daysOff?: string[]; hoursOff?: Record<string, number> }
-export interface PresRosterEntry    { ratio: number; rate?: number;    payType?: string;    annualSalary?: number; name: string; isManager?: boolean; role?: RatioTier; standardTotalWeeklyHours?: number[]; standardWeeklyHours?: number[]; startDate?: string; endDate?: string; scheduleRules?: ScheduleRule[]; daysOff?: string[]; hoursOff?: Record<string, number> }
+export interface DesignRosterEntry  { ratio: number; recentRatio?: number; _asOfHistory?: boolean; payType?: string; hourlyRate?: number; annualSalary?: number; name: string; isManager?: boolean; role?: RatioTier; standardTotalWeeklyHours?: number[]; standardWeeklyHours?: number[]; startDate?: string; endDate?: string; scheduleRules?: ScheduleRule[]; daysOff?: string[]; hoursOff?: Record<string, number> }
+export interface PresRosterEntry    { ratio: number; recentRatio?: number; _asOfHistory?: boolean; rate?: number;    payType?: string;    annualSalary?: number; name: string; isManager?: boolean; role?: RatioTier; standardTotalWeeklyHours?: number[]; standardWeeklyHours?: number[]; startDate?: string; endDate?: string; scheduleRules?: ScheduleRule[]; daysOff?: string[]; hoursOff?: Record<string, number> }
 export interface HoursMap           { [memberId: string]: Record<string, number> }
 export interface DailyHoursMap      { [weekOfMemberKey: string]: number[] }  // "${isoMonday}-${memberId}" -> [mon..fri]
 
@@ -192,12 +192,22 @@ export function projectDept(
     // checks_unboxing hours — so Expected/Goal compare like for like.
     totalHours += memberHours + payOnlyHours;
     if (!member.isManager) ratioHours += memberHours + payOnlyHours;
-    // A member's own ratio can improve (or slip) fast enough that today's
-    // roster ratio is a poor stand-in for what it was as of a past window —
-    // prefer their trailing-actual ratio there when one's available (see
-    // buildTrailingRatioOverrides); otherwise (future months, or no actuals
-    // in the lookback) fall back to the roster's own ratio field.
-    const ownRatio = ratioOverride?.get(`${dept}|${member.name.trim().toLowerCase()}`) ?? member.ratio;
+    // Three "own ratio"s, by what they're for:
+    //  - trailing: their actual ratio over the 4 weeks before a past window
+    //    (buildTrailingRatioOverrides) — only for past windows.
+    //  - pace: Estimate's own ratio — trailing if we have it, else their
+    //    auto-synced recent pace (recentRatio, Preservation only), else the
+    //    roster ratio.
+    //  - goalOwn: Goal's own ratio — the manager-set roster ratio, which
+    //    never moves on its own. For a past week with recorded history
+    //    (_asOfHistory, see rosterHistory.ts) that's the ratio saved that
+    //    week. Weeks from before history was kept have nothing better than
+    //    trailing actuals, so they keep using those as before.
+    const memberKey = `${dept}|${member.name.trim().toLowerCase()}`;
+    const trailing  = ratioOverride?.get(memberKey);
+    const pace      = trailing ?? (member.recentRatio && member.recentRatio > 0 ? member.recentRatio : member.ratio);
+    const goalOwn   = member._asOfHistory ? member.ratio : (trailing ?? member.ratio);
+    const ownRatio  = mode === 'goal' ? goalOwn : pace;
     if (ownRatio > 0) {
       const tierRatio = RATIO_TARGETS[dept][normalizeRole(member.role)];
       // A manager's own scheduled *production* hours (memberHours below —
@@ -213,10 +223,10 @@ export function projectDept(
         mode === 'estimate' ? ownRatio :
         mode === 'expected' ? tierRatio :
         /* goal */             Math.min(ownRatio, tierRatio);
-      // The roster ratio is press time only; a trailing-actual ratio and the
-      // tier targets already include check time.
-      const pressOnly = effectiveRatio === member.ratio && effectiveRatio !== tierRatio
-        && !ratioOverride?.has(`${dept}|${member.name.trim().toLowerCase()}`);
+      // Roster ratios and recent pace are press time only; a trailing-actual
+      // ratio and the tier targets already include check time.
+      const pressOnly = mode !== 'expected' && effectiveRatio === ownRatio && effectiveRatio !== tierRatio
+        && ownRatio !== trailing;
 
       if (effectiveRatio > 0) {
         const memberProduction = memberHours / effectiveRatio;
@@ -356,7 +366,8 @@ export function projectPreservationFromBouquets(
       const daysEmployed = [0, 1, 2, 3, 4].filter(d => isWithinEmployment(d, employment)).length;
       if (daysEmployed === 0) continue;
       const minHours = MANAGER_MIN_WEEKLY_HOURS * daysEmployed / 5;
-      const ratio = m.ratio > 0 ? m.ratio : RATIO_TARGETS.Preservation[normalizeRole(m.role)];
+      // A forecast, so recent pace first (see syncRosterRatios).
+      const ratio = m.recentRatio && m.recentRatio > 0 ? m.recentRatio : m.ratio > 0 ? m.ratio : RATIO_TARGETS.Preservation[normalizeRole(m.role)];
       const handled = Math.min(remaining, minHours / ratio);
       remaining -= handled;
 

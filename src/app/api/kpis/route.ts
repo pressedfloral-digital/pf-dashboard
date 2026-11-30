@@ -7,6 +7,7 @@ import { projectDept, buildManagerHomeDept, type DesignRosterEntry, type PresRos
 import { fetchAllRows } from '@/lib/fetchAllRows';
 import { filterToHistoricalsRows, HISTORICALS_ROSTER_KEYS } from '@/lib/historicalsRows';
 import { hasBearerSecret } from '@/lib/bearerSecret';
+import { indexRosterHistory, rosterAsOf, buildManagerLookup, type RosterHistory, type RosterHistoryRow, type ManagerLookup } from '@/lib/rosterHistory';
 
 // MTD/QTD/YTD figures need to reflect whatever's in weekly_labor_cost right
 // now — a payroll upload landing mid-month should show up on next load, not
@@ -276,28 +277,11 @@ function normDept(raw: string): string {
 }
 
 // Which team_member_week_actuals rows belong to a manager, so the actuals
-// ratio can exclude their hours (but keep their production). Built from the
-// live roster's isManager flag — a current snapshot, same limitation the
-// roster already has everywhere else in this codebase (unlike SALARY_MANAGERS
-// above, which is time-aware for the specific hardcoded salary managers).
-function buildManagerNameSet(rosterRows: ScheduleSettingRow[]): Set<string> {
-  const deptByKey: Record<string, string> = {
-    designRoster: 'Design', presRoster: 'Preservation', ffRoster: 'Fulfillment',
-  };
-  const set = new Set<string>();
-  for (const row of rosterRows) {
-    const dept = deptByKey[row.key];
-    if (!dept) continue;
-    const roster = row.value as Record<string, { name?: string; isManager?: boolean }> | null;
-    if (!roster) continue;
-    for (const member of Object.values(roster)) {
-      if (member?.isManager && member.name) {
-        set.add(`${row.location}|${dept}|${member.name.trim().toLowerCase()}`);
-      }
-    }
-  }
-  return set;
-}
+// ratio can exclude their hours (but keep their production) — a
+// ManagerLookup (src/lib/rosterHistory.ts): the roster's isManager flag as it
+// was in each row's own week, so flagging someone a manager today doesn't
+// change past weeks' ratios. Separate from SALARY_MANAGERS above, which is
+// time-aware for the specific hardcoded salary managers.
 
 // ── Core computation ──────────────────────────────────────────────────────────
 
@@ -306,7 +290,7 @@ function computePeriodKpis(
   actualRows:   ActualRow[],
   location:     string,
   weekOfs:      string[],
-  managerNames: Set<string>,  // `${location}|${dept}|${name lowercased}` — see buildManagerNameSet
+  isManager:    ManagerLookup,  // see buildManagerLookup
   bonusByDept?: Record<string, number>,  // dept -> $ — Monthly-series callers only, see buildWindowResult
   sheetRows:    SheetBackfillRow[] = [],  // this location's sheet rows for weeks with no dashboard data — see sheetRowsFor
   sheetRatioRows: RatioSheetBackfillRow[] = []  // same, for the ratio
@@ -357,7 +341,7 @@ function computePeriodKpis(
     const dept = normDept(row.department);
     hoursByDept[dept] = (hoursByDept[dept] ?? 0) + row.actual_hours;
     prodByDept[dept]  = (prodByDept[dept]  ?? 0) + row.actual_orders;
-    const isMgr = managerNames.has(`${location}|${dept}|${row.member_name.trim().toLowerCase()}`);
+    const isMgr = isManager(location, dept, row.member_name, row.week_of);
     if (!isMgr) {
       ratioHoursByDept[dept] = (ratioHoursByDept[dept] ?? 0) + row.actual_hours;
       ratioProdByDept[dept]  = (ratioProdByDept[dept]  ?? 0) + row.actual_orders;
@@ -600,7 +584,9 @@ interface PlannedCtx {
   managerHomeDept: Map<string, Set<string>>;
   // For Preservation's estimated check time — see checksPerUnitBefore.
   actualRows:      ActualRow[];
-  managerNames:    Set<string>;
+  isManager:       ManagerLookup;
+  // Each roster member's goal inputs week by week — see rosterHistory.ts.
+  rosterHistory:   RosterHistory;
 }
 
 // A location's actual check/unboxing hours per Preservation bouquet over the
@@ -613,7 +599,7 @@ function checksPerUnitBefore(ctx: PlannedCtx, location: string, periodStart: str
   for (const row of ctx.actualRows) {
     if (row.location !== location || !weeks.has(row.week_of)) continue;
     if (normDept(row.department) !== 'Preservation') continue;
-    if (ctx.managerNames.has(`${location}|Preservation|${row.member_name.trim().toLowerCase()}`)) continue;
+    if (ctx.isManager(location, 'Preservation', row.member_name, row.week_of)) continue;
     const l = row.department.toLowerCase();
     if (l.includes('checks') || l.includes('unboxing')) checkHours += row.actual_hours;
     else bouquets += row.actual_orders;
@@ -627,7 +613,7 @@ function buildWindowResult(
   end:          string,
   laborRows:    LaborRow[],
   actualRows:   ActualRow[],
-  managerNames: Set<string>,
+  isManager:    ManagerLookup,
   bonusByLocDept?: Record<string, Record<string, number>>,  // location -> dept -> $ — Monthly-series only
   plannedCtx?:  PlannedCtx,
   sheet?:       SheetBackfill   // weekly/monthly/quarterly series only
@@ -637,8 +623,8 @@ function buildWindowResult(
   const georgiaSheet      = sheetRowsFor(sheet, sheet?.rows,      'Georgia', weekOfs);
   const utahRatioSheet    = sheetRowsFor(sheet, sheet?.ratioRows, 'Utah',    weekOfs);
   const georgiaRatioSheet = sheetRowsFor(sheet, sheet?.ratioRows, 'Georgia', weekOfs);
-  const utah    = computePeriodKpis(laborRows, actualRows, 'Utah',    weekOfs, managerNames, bonusByLocDept?.['Utah'],    utahSheet,    utahRatioSheet);
-  const georgia = computePeriodKpis(laborRows, actualRows, 'Georgia', weekOfs, managerNames, bonusByLocDept?.['Georgia'], georgiaSheet, georgiaRatioSheet);
+  const utah    = computePeriodKpis(laborRows, actualRows, 'Utah',    weekOfs, isManager, bonusByLocDept?.['Utah'],    utahSheet,    utahRatioSheet);
+  const georgia = computePeriodKpis(laborRows, actualRows, 'Georgia', weekOfs, isManager, bonusByLocDept?.['Georgia'], georgiaSheet, georgiaRatioSheet);
   const result: WindowResult = { label, periodStart: start, periodEnd: end, utah, georgia, combined: poolLocations(utah, georgia) };
   if (plannedCtx) result.planned = buildPlannedWindowResult(plannedCtx, weekOfs, actualRows, utah.ga.laborCost, georgia.ga.laborCost);
   result.sheetBackfill      = countSheetWeeks(weekOfs, utahSheet,      georgiaSheet);
@@ -741,8 +727,8 @@ function buildPlannedWindowResult(
   const utahChecks    = periodStart ? checksPerUnitBefore(ctx, 'Utah',    periodStart) : 0;
   const georgiaChecks = periodStart ? checksPerUnitBefore(ctx, 'Georgia', periodStart) : 0;
   function variant(mode: 'estimate' | 'expected' | 'goal'): RatioVariantResult {
-    const utah    = projectPeriodForLocation(ctx.settings, 'Utah',    weekOfs, utahGaCost,    ctx.paidHolidays, mode, ctx.managerHomeDept, utahRatioOverride,    utahChecks);
-    const georgia = projectPeriodForLocation(ctx.settings, 'Georgia', weekOfs, georgiaGaCost, ctx.paidHolidays, mode, ctx.managerHomeDept, georgiaRatioOverride, georgiaChecks);
+    const utah    = projectPeriodForLocation(ctx.settings, 'Utah',    weekOfs, utahGaCost,    ctx.paidHolidays, mode, ctx.managerHomeDept, utahRatioOverride,    utahChecks,    ctx.rosterHistory);
+    const georgia = projectPeriodForLocation(ctx.settings, 'Georgia', weekOfs, georgiaGaCost, ctx.paidHolidays, mode, ctx.managerHomeDept, georgiaRatioOverride, georgiaChecks, ctx.rosterHistory);
     return { utah, georgia, combined: poolLocations(utah, georgia) };
   }
   return { estimate: variant('estimate'), expected: variant('expected'), goal: variant('goal') };
@@ -765,7 +751,7 @@ function averageGaCostForMonths(
     const first   = new Date(now.getFullYear(), now.getMonth() - i, 1);
     const last    = new Date(now.getFullYear(), now.getMonth() - i + 1, 0);
     const weekOfs = getWeekMondays(isoDate(first), isoDate(last));
-    total += computePeriodKpis(laborRows, [], location, weekOfs, new Set()).ga.laborCost;
+    total += computePeriodKpis(laborRows, [], location, weekOfs, () => false).ga.laborCost;
     monthKeys.push(isoDate(first).slice(0, 7));
   }
   return { avg: months > 0 ? total / months : 0, monthKeys };
@@ -825,14 +811,15 @@ function projectPeriodForLocation(
   managerHomeDept: Map<string, Set<string>>,
   ratioOverride?: Map<string, number>,  // see projectDept's own param of the same name
   checksPerUnit = 0,                    // Preservation only — see checksPerUnitBefore
+  // Past windows only: project each week with the roster as it stood that
+  // week (ratio, tier, manager flag, pay — see rosterHistory.ts) instead of
+  // today's. Future months leave it out and use the live roster.
+  rosterHistory?: RosterHistory,
 ): PeriodKpis {
   const holidaySet = new Set(paidHolidays);
 
   const get = (key: string) => settings.find(r => r.location === location && r.key === key)?.value ?? {};
 
-  const designRoster     = get('designRoster')     as Record<string, DesignRosterEntry>;
-  const presRoster       = get('presRoster')       as Record<string, PresRosterEntry>;
-  const ffRoster         = get('ffRoster')         as Record<string, PresRosterEntry>;
   const designHours      = get('designHours')      as HoursMap;
   const presHours        = get('presHours')        as HoursMap;
   const ffHours          = get('ffHours')          as HoursMap;
@@ -845,6 +832,15 @@ function projectPeriodForLocation(
   // 40hr/week. Keyed by memberId, one shared map across all departments.
   // Falls back to production hours per week if a manager has no entry here.
   const mgrTotalHours    = get('mgrTotalHours')    as HoursMap;
+  const resinHours       = get('resinHours')       as HoursMap;
+  const resinDailyHours  = get('resinDailyHours')  as DailyHoursMap;
+  // Scheduled check/unboxing hours are paid Preservation time (not production).
+  const presCheckHours   = get('presCheckHours')   as DailyHoursMap;
+
+  // The roster for a set of weeks: live, or (rosterHistory given) as it
+  // stood in that one week.
+  const rosterFor = (key: 'designRoster' | 'presRoster' | 'ffRoster' | 'resinRoster', week?: string): unknown =>
+    rosterHistory && week ? rosterAsOf(get(key), rosterHistory, location, key, week) : get(key);
 
   // Resin's roster is stored as a plain array (see ResinPage.tsx), not the
   // memberId-keyed Record the other three departments use — key it the same
@@ -854,18 +850,41 @@ function projectPeriodForLocation(
   // other changes needed.
   // Resin is a single shared (Utah-only) roster in practice, so this reads
   // as empty/zero for Georgia rather than needing a special case.
-  const resinRosterRaw = get('resinRoster');
-  const resinRosterArr = Array.isArray(resinRosterRaw) ? resinRosterRaw as (DesignRosterEntry & { id: string })[] : [];
-  const resinRoster: Record<string, DesignRosterEntry> = Object.fromEntries(resinRosterArr.map(m => [m.id, m]));
-  const resinHours       = get('resinHours')       as HoursMap;
-  const resinDailyHours  = get('resinDailyHours')  as DailyHoursMap;
+  const keyedResin = (raw: unknown): Record<string, DesignRosterEntry> => {
+    const arr = Array.isArray(raw) ? raw as (DesignRosterEntry & { id: string })[] : [];
+    return Object.fromEntries(arr.map(m => [m.id, m]));
+  };
 
-  const designMetrics = projectDept(designRoster, designHours, designDailyHours, weekOfs, location, 'Design',       holidaySet, mode, mgrTotalHours, managerHomeDept, ratioOverride);
-  // Scheduled check/unboxing hours are paid Preservation time (not production).
-  const presCheckHours   = get('presCheckHours')   as DailyHoursMap;
-  const presMetrics   = projectDept(presRoster,   presHours,   presDailyHours,   weekOfs, location, 'Preservation', holidaySet, mode, mgrTotalHours, managerHomeDept, ratioOverride, undefined, presCheckHours, checksPerUnit);
-  const ffMetrics     = projectDept(ffRoster,     ffHours,     ffDailyHours,     weekOfs, location, 'Fulfillment',  holidaySet, mode, mgrTotalHours, managerHomeDept, ratioOverride);
-  const resinMetrics  = projectDept(resinRoster,  resinHours,  resinDailyHours,  weekOfs, location, 'Resin',        holidaySet, mode, mgrTotalHours, managerHomeDept, ratioOverride);
+  type DeptProjection = ReturnType<typeof projectDept>;
+  function projectWeeks(weeks: string[], week?: string) {
+    return {
+      design: projectDept(rosterFor('designRoster', week) as Record<string, DesignRosterEntry>, designHours, designDailyHours, weeks, location, 'Design',       holidaySet, mode, mgrTotalHours, managerHomeDept, ratioOverride),
+      pres:   projectDept(rosterFor('presRoster',   week) as Record<string, PresRosterEntry>,   presHours,   presDailyHours,   weeks, location, 'Preservation', holidaySet, mode, mgrTotalHours, managerHomeDept, ratioOverride, undefined, presCheckHours, checksPerUnit),
+      ff:     projectDept(rosterFor('ffRoster',     week) as Record<string, PresRosterEntry>,   ffHours,     ffDailyHours,     weeks, location, 'Fulfillment',  holidaySet, mode, mgrTotalHours, managerHomeDept, ratioOverride),
+      resin:  projectDept(keyedResin(rosterFor('resinRoster', week)),                           resinHours,  resinDailyHours,  weeks, location, 'Resin',        holidaySet, mode, mgrTotalHours, managerHomeDept, ratioOverride),
+    };
+  }
+  const addProj = (a: DeptProjection, b: DeptProjection): DeptProjection => ({
+    hours: a.hours + b.hours, production: a.production + b.production, laborCost: a.laborCost + b.laborCost,
+    ratioHours: a.ratioHours + b.ratioHours, ratioProduction: a.ratioProduction + b.ratioProduction,
+  });
+  let designMetrics: DeptProjection, presMetrics: DeptProjection, ffMetrics: DeptProjection, resinMetrics: DeptProjection;
+  if (rosterHistory && rosterHistory.size > 0) {
+    // Week by week, each with its own roster — every projectDept output is a
+    // plain sum over weeks, so adding the weeks up gives the window.
+    const zero: DeptProjection = { hours: 0, production: 0, laborCost: 0, ratioHours: 0, ratioProduction: 0 };
+    designMetrics = presMetrics = ffMetrics = resinMetrics = zero;
+    for (const w of weekOfs) {
+      const p = projectWeeks([w], w);
+      designMetrics = addProj(designMetrics, p.design);
+      presMetrics   = addProj(presMetrics,   p.pres);
+      ffMetrics     = addProj(ffMetrics,     p.ff);
+      resinMetrics  = addProj(resinMetrics,  p.resin);
+    }
+  } else {
+    const p = projectWeeks(weekOfs);
+    designMetrics = p.design; presMetrics = p.pres; ffMetrics = p.ff; resinMetrics = p.resin;
+  }
 
   function toMetrics(m: { hours: number; production: number; laborCost: number; ratioHours: number; ratioProduction: number }): KpiMetrics {
     return {
@@ -1040,7 +1059,7 @@ export async function GET(req: NextRequest) {
     // up to a year. A plain unranged .select() was silently dropping
     // whichever rows landed past row 1000 (arbitrary order, no error), which
     // is what made Georgia Design's MTD CPO read a third of its real value.
-    const [laborRows, actualRows, rosterRes, bonusRows, sheetRows, ratioSheetRows] = await Promise.all([
+    const [laborRows, actualRows, rosterRes, bonusRows, sheetRows, ratioSheetRows, rosterHistoryRows] = await Promise.all([
       fetchAllRows<LaborRow>((from, to) =>
         supabase
           .from('weekly_labor_cost')
@@ -1094,11 +1113,24 @@ export async function GET(req: NextRequest) {
         console.warn('ratio_sheet_backfill unavailable, skipping ratio sheet backfill:', e);
         return [] as RatioSheetBackfillRow[];
       }),
+      // Roster goal inputs week by week (see rosterHistory.ts). If the
+      // migration hasn't run yet, past weeks fall back to the live roster.
+      fetchAllRows<RosterHistoryRow>((from, to) =>
+        supabase
+          .from('roster_member_history')
+          .select('location,roster_key,member_id,effective_week,name,ratio,role,is_manager,pay_type,hourly_rate,annual_salary,removed,source')
+          .order('id')
+          .range(from, to)
+      ).catch(e => {
+        console.warn('roster_member_history unavailable, using the live roster for past weeks:', e);
+        return [] as RosterHistoryRow[];
+      }),
     ]);
 
     if (rosterRes.error)  throw rosterRes.error;
 
-    const managerNames = buildManagerNameSet(rosterRes.data ?? []);
+    const rosterHistory = indexRosterHistory(rosterHistoryRows);
+    const isManager = buildManagerLookup(rosterRes.data ?? [], rosterHistory);
 
     // All KPIs counts exactly the production/hours Historicals shows — see
     // src/lib/historicalsRows.ts for the rule (shared with Scorecards).
@@ -1124,18 +1156,18 @@ export async function GET(req: NextRequest) {
     // ── MTD ───────────────────────────────────────────────────────────────────
     if (requested.includes('mtd')) {
       const mtdStart = `${businessMonthKey}-01`;
-      results.push(buildWindowResult(`${monthLabel(mtdStart.slice(0, 7))} MTD`, mtdStart, lastFullWeekEnd, laborRows, confirmedActualRows, managerNames));
+      results.push(buildWindowResult(`${monthLabel(mtdStart.slice(0, 7))} MTD`, mtdStart, lastFullWeekEnd, laborRows, confirmedActualRows, isManager));
     }
 
     // ── QTD ───────────────────────────────────────────────────────────────────
     if (requested.includes('qtd')) {
       const qtdStart = isoDate(getQuarterStart(now));
-      results.push(buildWindowResult(`${getQuarterLabel(now)} QTD`, qtdStart, lastFullWeekEnd, laborRows, confirmedActualRows, managerNames));
+      results.push(buildWindowResult(`${getQuarterLabel(now)} QTD`, qtdStart, lastFullWeekEnd, laborRows, confirmedActualRows, isManager));
     }
 
     // ── YTD ───────────────────────────────────────────────────────────────────
     if (requested.includes('ytd')) {
-      results.push(buildWindowResult(`${now.getFullYear()} YTD`, `${now.getFullYear()}-01-01`, lastFullWeekEnd, laborRows, confirmedActualRows, managerNames));
+      results.push(buildWindowResult(`${now.getFullYear()} YTD`, `${now.getFullYear()}-01-01`, lastFullWeekEnd, laborRows, confirmedActualRows, isManager));
     }
 
     // ── Schedule projection context — needed by the weekly/monthly/quarterly
@@ -1177,7 +1209,7 @@ export async function GET(req: NextRequest) {
       // else they're flagged isManager on a roster.
       const managerHomeDept = buildManagerHomeDept(managerEmpRows ?? []);
 
-      plannedCtx = { settings: liveSettings, paidHolidays, managerHomeDept, actualRows: confirmedActualRows, managerNames };
+      plannedCtx = { settings: liveSettings, paidHolidays, managerHomeDept, actualRows: confirmedActualRows, isManager, rosterHistory };
     }
 
     // ── Weekly series ─────────────────────────────────────────────────────────
@@ -1190,7 +1222,7 @@ export async function GET(req: NextRequest) {
         d.setDate(d.getDate() - i * 7);
         const monday = isoDate(d);
         const sunday = getSundayOf(monday);
-        results.push(buildWindowResult(weekLabel(monday), monday, sunday, laborRows, confirmedActualRows, managerNames, undefined, plannedCtx, sheet));
+        results.push(buildWindowResult(weekLabel(monday), monday, sunday, laborRows, confirmedActualRows, isManager, undefined, plannedCtx, sheet));
       }
     }
 
@@ -1220,7 +1252,7 @@ export async function GET(req: NextRequest) {
           Utah:    bonusByLocDeptMonth['Utah']?.[key],
           Georgia: bonusByLocDeptMonth['Georgia']?.[key],
         };
-        results.push(buildWindowResult(monthLabel(key), isoDate(first), isoDate(last), laborRows, confirmedActualRows, managerNames, bonusForMonth, plannedCtx, sheet));
+        results.push(buildWindowResult(monthLabel(key), isoDate(first), isoDate(last), laborRows, confirmedActualRows, isManager, bonusForMonth, plannedCtx, sheet));
       }
     }
 
@@ -1232,7 +1264,7 @@ export async function GET(req: NextRequest) {
         const qDate  = new Date(now.getFullYear(), now.getMonth() - i * 3, 1);
         const qStart = getQuarterStart(qDate);
         const qEnd   = new Date(qStart.getFullYear(), qStart.getMonth() + 3, 0);
-        results.push(buildWindowResult(getQuarterLabel(qStart), isoDate(qStart), isoDate(qEnd), laborRows, confirmedActualRows, managerNames, undefined, plannedCtx, sheet));
+        results.push(buildWindowResult(getQuarterLabel(qStart), isoDate(qStart), isoDate(qEnd), laborRows, confirmedActualRows, isManager, undefined, plannedCtx, sheet));
       }
     }
 

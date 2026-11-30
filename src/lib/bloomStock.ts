@@ -269,10 +269,14 @@ export interface BloomStockMember {
   id:           string;
   name:         string;
   role?:        'specialist' | 'senior' | 'master';
-  // Hours per item. Set by hand, or refreshed from the last 8 weeks of
-  // Bloom Stock Historicals (↻, and automatically once a week —
-  // ratioUpdatedWeek is the ISO Monday of the last automatic refresh).
+  // Hours per item — the target each shift's item goal is built from. Set
+  // by hand or with ↻ (last RATIO_WEEKS weeks of Bloom Stock Historicals);
+  // never changed automatically, so goals don't tighten on their own.
   ratio?:       number;
+  // Recent pace from the same Historicals, refreshed automatically once a
+  // week (ratioUpdatedWeek = ISO Monday of that refresh). Capacity and
+  // queue forecasts use recentRatio ?? ratio.
+  recentRatio?: number;
   ratioUpdatedWeek?: string;
   standardWeeklyHours?: number[];
   startDate?:   string;
