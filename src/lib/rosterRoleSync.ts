@@ -1,5 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { RatioTier } from './ratioTargets';
+import type { SettingsOp } from './settingsPatch';
+import { applySettingsPatch } from './settingsPatchServer';
 
 // Keeps each Scheduling roster member's `role` (Master/Senior/Specialist,
 // used by /api/kpis to project Expected/Goal ratios), `isManager` (used
@@ -86,7 +88,7 @@ export interface RosterRoleSyncResult {
 export async function syncRosterRoles(supabase: SupabaseClient): Promise<RosterRoleSyncResult> {
   const [{ data: employees, error: empErr }, { data: rosterRows, error: rosterErr }] = await Promise.all([
     supabase.from('rippling_employees').select('full_name,location,department,title,role,pay_type,hourly_rate,annual_salary,updated_at').eq('active', true),
-    supabase.from('schedule_settings').select('location,key,value').in('key', Object.keys(DEPT_FOR_ROSTER_KEY)),
+    supabase.from('schedule_settings').select('location,key,value,version').in('key', Object.keys(DEPT_FOR_ROSTER_KEY)),
   ]);
   if (empErr)    throw empErr;
   if (rosterErr) throw rosterErr;
@@ -99,9 +101,12 @@ export async function syncRosterRoles(supabase: SupabaseClient): Promise<RosterR
     // three rosters) — Object.values() still yields its elements by reference,
     // so mutating `member` below and re-saving `roster` works for both shapes.
     const roster = row.value as Record<string, RosterMemberRow>;
-    let changed  = false;
+    // Only the fields this sync changes are written (with a version check), so
+    // a dashboard edit landing at the same moment isn't overwritten.
+    const ops: SettingsOp[] = [];
+    const rowUpdates: RosterFieldUpdate[] = [];
 
-    for (const member of Object.values(roster)) {
+    for (const [memberKey, member] of Object.entries(roster)) {
       if (member._removed || !member.name) continue;
 
       const candidates = ((employees ?? []) as RipplingEmployeeRow[]).filter(e =>
@@ -120,11 +125,13 @@ export async function syncRosterRoles(supabase: SupabaseClient): Promise<RosterR
       if (best.role !== member.role) {
         update.role = { from: member.role ?? null, to: best.role };
         member.role = best.role;
+        ops.push({ op: 'set', path: [memberKey, 'role'], value: best.role });
         memberChanged = true;
       }
       if (isManager !== !!member.isManager) {
         update.isManager = { from: !!member.isManager, to: isManager };
         member.isManager = isManager;
+        ops.push({ op: 'set', path: [memberKey, 'isManager'], value: isManager });
         memberChanged = true;
       }
 
@@ -137,6 +144,7 @@ export async function syncRosterRoles(supabase: SupabaseClient): Promise<RosterR
         if (best.pay_type && best.pay_type !== member.payType) {
           update.payType = { from: member.payType, to: best.pay_type };
           member.payType = best.pay_type;
+          ops.push({ op: 'set', path: [memberKey, 'payType'], value: best.pay_type });
           memberChanged = true;
         }
 
@@ -145,6 +153,7 @@ export async function syncRosterRoles(supabase: SupabaseClient): Promise<RosterR
         if (Math.abs(nextRate - currentRate) > 0.001) {
           update.rate = { from: currentRate, to: nextRate };
           if (rateField === 'hourlyRate') member.hourlyRate = nextRate; else member.rate = nextRate;
+          ops.push({ op: 'set', path: [memberKey, rateField], value: nextRate });
           memberChanged = true;
         }
 
@@ -153,24 +162,22 @@ export async function syncRosterRoles(supabase: SupabaseClient): Promise<RosterR
         if (Math.abs(nextSalary - currentSalary) > 0.5) {
           update.annualSalary = { from: currentSalary, to: nextSalary };
           member.annualSalary = nextSalary;
+          ops.push({ op: 'set', path: [memberKey, 'annualSalary'], value: nextSalary });
           memberChanged = true;
         }
       }
 
-      if (memberChanged) {
-        updated.push(update);
-        changed = true;
-      }
+      if (memberChanged) rowUpdates.push(update);
     }
 
-    if (changed) {
-      const { error } = await supabase
-        .from('schedule_settings')
-        .upsert(
-          { location: row.location, key: row.key, value: roster, updated_by: 'role-sync', updated_at: new Date().toISOString() },
-          { onConflict: 'location,key' }
-        );
-      if (error) throw error;
+    if (ops.length > 0) {
+      const saved = await applySettingsPatch(supabase, {
+        location: row.location, key: row.key, ops, updatedBy: 'role-sync',
+        expectedVersion: Number(row.version),
+      });
+      // Changed since we read it (someone saved mid-sync) — leave it; the
+      // next sync, which runs after every roster save, picks it up.
+      if (!saved.conflict) updated.push(...rowUpdates);
     }
   }
 

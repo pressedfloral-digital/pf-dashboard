@@ -4563,7 +4563,7 @@ export function SchedulePage({
   };
 
   // ── Supabase-persisted settings ───────────────────────────────────────────────
-  const { settings, loading: settingsLoading, loadedLocation: settingsLocation, saveState, saveError, update } = useScheduleSettings(location, canEditCurrent);
+  const { settings, loading: settingsLoading, loadedLocation: settingsLocation, loadError: settingsLoadError, reload: reloadSettings, saveState, saveError, update } = useScheduleSettings(location, canEditCurrent);
   const { holidays: paidHolidays, addHoliday, removeHoliday } = usePaidHolidays();
   const [pendingHolidayDate, setPendingHolidayDate] = useState('');
   // Employee rates from Rippling — used to fill zero rates for flex members
@@ -4698,7 +4698,7 @@ export function SchedulePage({
   const presRosterRef = useRef(settings.presRoster);
   presRosterRef.current = settings.presRoster;
   useEffect(() => {
-    if (settingsLoading || settingsLocation !== location || !canEditCurrent) return;
+    if (settingsLoading || settingsLoadError || settingsLocation !== location || !canEditCurrent) return;
     let cancelled = false;
     fetch(`/api/actuals?location=${location}&type=team&weeks=52`)
       .then(r => r.ok ? r.json() : Promise.reject())
@@ -4709,7 +4709,7 @@ export function SchedulePage({
       })
       .catch(() => {});
     return () => { cancelled = true; };
-  }, [location, settingsLoading, settingsLocation, canEditCurrent]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [location, settingsLoading, settingsLoadError, settingsLocation, canEditCurrent]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The other location's actuals — needed to derive this location's share of
   // the company-wide "bouquets received" projection (see actualIntakeByWeek/
@@ -5829,6 +5829,12 @@ export function SchedulePage({
           {/* Save state indicator */}
           {settingsLoading && (
             <span className="text-xs text-slate-400 italic">Loading saved settings…</span>
+          )}
+          {settingsLoadError && (
+            <span className="text-xs text-red-600 font-medium">
+              {settingsLoadError}{' '}
+              <button type="button" onClick={reloadSettings} className="underline hover:text-red-800">Retry</button>
+            </span>
           )}
           {saveState === 'saving' && (
             <span className="text-xs text-slate-400">Saving…</span>

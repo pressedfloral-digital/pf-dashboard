@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import type { DailyHoursMap, ScheduleRule } from '@/lib/scheduleResolution';
 import type { UnavailabilityEntry } from './Unavailability';
+import { diffOps, applyOps, deepEqual } from '@/lib/settingsPatch';
 export type { DailyHoursMap, ScheduleRule };
 
 export interface DesignerRoster {
@@ -202,92 +203,267 @@ const KEYS: (keyof ScheduleSettings)[] = [
   'designQueueFront','unavailability',
 ];
 
+// Settings stored as lists, where order matters (Bloom Stock reorders by
+// position), so they can't be merged entry by entry: they're saved whole, and
+// the save is refused if someone else changed the list since this tab's copy.
+const LIST_KEYS = new Set<keyof ScheduleSettings>(['resinRoster', 'bloomStockRoster', 'bloomStockScenarios', 'unavailability']);
+// How often an open, visible tab checks for other people's changes.
+const REFRESH_MS = 60_000;
+// Coming back to the tab refreshes too, at most this often.
+const FOCUS_REFRESH_MIN_MS = 5_000;
+
+type Key = keyof ScheduleSettings;
+
+function normalizeKey(key: Key, raw: unknown): unknown {
+  if (raw === undefined || raw === null && DEFAULTS[key] !== null) return DEFAULTS[key];
+  // Migrate weeklyEstimates from flat number to {ut, ga} shape
+  if (key === 'weeklyEstimates' && typeof raw === 'object' && !Array.isArray(raw)) {
+    const migrated: Record<string, { ut: number; ga: number }> = {};
+    Object.entries(raw as Record<string, unknown>).forEach(([week, val]) => {
+      migrated[week] = typeof val === 'number' ? { ut: val, ga: 0 } : val as { ut: number; ga: number };
+    });
+    return migrated;
+  }
+  return raw;
+}
+
 // canEdit = false makes the settings read-only: edits are ignored instead of
 // changing the screen and then failing to save (the server rejects them).
+//
+// Edits are also ignored until this location's settings have loaded
+// successfully — saving on top of a failed load would write defaults (or,
+// after a location switch, the other location's data) over the real thing.
+// A failed load sets `loadError` and keeps editing blocked until `reload()`
+// succeeds.
+//
+// Saves send only what changed since the last value this tab got from the
+// server (see src/lib/settingsPatch.ts), so two people editing different
+// people or days don't overwrite each other. The tab also re-reads settings
+// every minute while visible and when it regains focus; newer values from
+// the server are merged under any edits that haven't saved yet.
 export function useScheduleSettings(location: 'Utah' | 'Georgia', canEdit = true) {
   const [settings,  setSettings]  = useState<ScheduleSettings>(DEFAULTS);
   const [loading,   setLoading]   = useState(true);
   // Which location `settings` currently holds — `loading` alone still reads
-  // false for the first render after a location switch.
+  // false for the first render after a location switch. Only set by a
+  // successful load.
   const [loadedLocation, setLoadedLocation] = useState<'Utah' | 'Georgia' | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadToken, setReloadToken] = useState(0);
   const [saveState, setSaveState] = useState<'idle'|'saving'|'saved'|'error'>('idle');
   // The server's reason when a save fails (e.g. no permission for this location).
   const [saveError, setSaveError] = useState<string | null>(null);
-  const timers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+
+  // What the screen shows, readable without waiting for a render.
+  const settingsRef = useRef<ScheduleSettings>(DEFAULTS);
+  // Per key, the last value received from the server (normalized like
+  // `settings`); `settingsRef` minus `baseRef` = this tab's unsaved edits.
+  const baseRef     = useRef<Partial<Record<Key, unknown>>>({});
+  // Per key, the server version `baseRef` holds.
+  const versionsRef = useRef<Partial<Record<Key, number>>>({});
+  // List keys only: the version this tab's unsaved edits were made against.
+  const editVersionRef = useRef<Partial<Record<Key, number>>>({});
+  const timers      = useRef<Partial<Record<Key, ReturnType<typeof setTimeout>>>>({});
+  const inflight    = useRef<Partial<Record<Key, boolean>>>({});
+  const resend      = useRef<Partial<Record<Key, boolean>>>({});
+  // Which location the refs hold, and a counter bumped on every load so
+  // responses meant for an earlier load are dropped.
+  const dataLocRef  = useRef<'Utah' | 'Georgia' | null>(null);
+  const genRef      = useRef(0);
+  const lastRefresh = useRef(0);
+  // Read inside update() so a blocked edit is decided on the latest state,
+  // not a stale render's.
+  const readyRef = useRef(false);
+  const ready = !loading && !loadError && loadedLocation === location;
+  readyRef.current = ready;
+
+  const commit = useCallback((next: ScheduleSettings) => {
+    settingsRef.current = next;
+    setSettings(next);
+  }, []);
+
+  // Take a server value for one key, keeping any unsaved local edits on top.
+  const receive = useCallback((key: Key, raw: unknown, version: number, discardLocal = false) => {
+    if (!discardLocal && version < (versionsRef.current[key] ?? 0)) return;
+    const server = normalizeKey(key, raw);
+    const local = discardLocal ? [] : diffOps(baseRef.current[key], settingsRef.current[key]);
+    baseRef.current[key] = server;
+    versionsRef.current[key] = version;
+    const next = local.length ? applyOps(server, local) : server;
+    if (!deepEqual(next, settingsRef.current[key])) {
+      commit({ ...settingsRef.current, [key]: next } as ScheduleSettings);
+    }
+  }, [commit]);
+
+  const send = useCallback(async (key: Key, keepalive = false) => {
+    const loc = dataLocRef.current;
+    if (!loc) return;
+    if (inflight.current[key]) { resend.current[key] = true; return; }
+    const ops = diffOps(baseRef.current[key], settingsRef.current[key]);
+    if (ops.length === 0) return;
+    const gen = genRef.current;
+    const isList = LIST_KEYS.has(key);
+    inflight.current[key] = true;
+    setSaveState('saving');
+    try {
+      const res = await fetch('/api/schedule-settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          location: loc, key, ops,
+          ...(isList ? { baseVersion: editVersionRef.current[key] ?? versionsRef.current[key] ?? 0 } : {}),
+        }),
+        keepalive,
+      });
+      const body = await res.json().catch(() => null) as
+        { value?: unknown; version?: number; conflict?: boolean; error?: string } | null;
+      // Location switched or reloaded meanwhile — the new load has the result.
+      if (gen !== genRef.current) { setSaveState('idle'); return; }
+      if (res.status === 409 && body?.conflict) {
+        receive(key, body.value, Number(body.version ?? 0), true);
+        editVersionRef.current[key] = Number(body.version ?? 0);
+        throw new Error(body.error ?? 'Someone else changed this — your edit wasn\'t saved.');
+      }
+      if (!res.ok || !body || typeof body.version !== 'number') {
+        throw new Error(body?.error ?? `Save failed (HTTP ${res.status})`);
+      }
+      receive(key, body.value, body.version);
+      // Anything still unsaved was made on top of what we just saved.
+      editVersionRef.current[key] = body.version;
+      setSaveError(null);
+      setSaveState('saved');
+      setTimeout(() => setSaveState('idle'), 1500);
+    } catch (e) {
+      if (gen !== genRef.current) {
+        setSaveError('A save from before the switch may not have gone through — check your last edit.');
+        setSaveState('error');
+        setTimeout(() => setSaveState('idle'), 5000);
+        return;
+      }
+      setSaveError(e instanceof Error && e.message !== 'Failed to fetch' ? e.message : 'Save failed — check connection');
+      setSaveState('error');
+      setTimeout(() => setSaveState('idle'), 5000);
+    } finally {
+      inflight.current[key] = false;
+      if (resend.current[key] && gen === genRef.current) {
+        resend.current[key] = false;
+        void send(key);
+      }
+    }
+  }, [receive]);
+
+  // Send anything still waiting on its debounce — before a location switch
+  // or reload replaces the refs, and on unmount.
+  const flush = useCallback(() => {
+    (Object.keys(timers.current) as Key[]).forEach(key => {
+      const t = timers.current[key];
+      if (!t) return;
+      clearTimeout(t);
+      delete timers.current[key];
+      void send(key, true);
+    });
+  }, [send]);
 
   useEffect(() => {
     // Guards against an out-of-order response: if `location` changes again
     // before this fetch resolves, the effect cleanup below flips `cancelled`
-    // so a slower stale-location response can't land after (and get merged
-    // on top of) the newer one already applied — e.g. switching Utah →
-    // Georgia quickly enough that Utah's slower response arrives last would
-    // otherwise silently mix Utah's roster into Georgia's settings.
+    // so a slower stale-location response can't land after the newer one.
     let cancelled = false;
+    const gen = ++genRef.current;
     setLoading(true);
-    fetch(`/api/schedule-settings?location=${location}`)
-      .then(r => r.json())
-      .then((data: Record<string, unknown>) => {
-        if (cancelled) return;
-        setSettings(prev => {
-          const next = { ...prev };
-          KEYS.forEach(k => {
-            if (data[k] !== undefined) (next as Record<string, unknown>)[k] = data[k];
-          });
-          // Migrate weeklyEstimates from flat number to {ut, ga} shape
-          if (next.weeklyEstimates) {
-            const migrated: Record<string, { ut: number; ga: number }> = {};
-            Object.entries(next.weeklyEstimates).forEach(([week, val]) => {
-              if (typeof val === 'number') {
-                migrated[week] = { ut: val, ga: 0 };
-              } else {
-                migrated[week] = val as { ut: number; ga: number };
-              }
-            });
-            next.weeklyEstimates = migrated;
-          }
-          return next;
+    setLoadError(null);
+    // Block edits immediately — `settings` still holds the previous
+    // location's data until this load lands.
+    readyRef.current = false;
+    fetch(`/api/schedule-settings?location=${location}&versions=1`)
+      .then(async r => {
+        const body = await r.json().catch(() => null) as
+          { settings?: Record<string, unknown>; versions?: Record<string, number>; error?: string } | null;
+        if (!r.ok || !body || typeof body.settings !== 'object' || body.settings === null) {
+          throw new Error(typeof body?.error === 'string' ? body.error : `HTTP ${r.status}`);
+        }
+        return { data: body.settings, versions: body.versions ?? {} };
+      })
+      .then(({ data, versions }) => {
+        if (cancelled || gen !== genRef.current) return;
+        // Start from defaults, not the previous state: after a location
+        // switch the previous state is the other location's settings.
+        const next = { ...DEFAULTS } as Record<Key, unknown>;
+        baseRef.current = {};
+        versionsRef.current = {};
+        editVersionRef.current = {};
+        inflight.current = {};
+        resend.current = {};
+        KEYS.forEach(k => {
+          next[k] = normalizeKey(k, data[k]);
+          baseRef.current[k] = next[k];
+          versionsRef.current[k] = Number(versions[k] ?? 0);
         });
+        dataLocRef.current = location;
+        lastRefresh.current = Date.now();
+        commit(next as unknown as ScheduleSettings);
         setLoadedLocation(location);
       })
-      .catch(() => {})
+      .catch((e: unknown) => {
+        if (cancelled) return;
+        const msg = e instanceof Error && e.message !== 'Failed to fetch' ? e.message : 'check connection';
+        setLoadError(`Couldn't load saved settings (${msg}) — editing is paused so nothing gets overwritten.`);
+      })
       .finally(() => { if (!cancelled) setLoading(false); });
-    return () => { cancelled = true; };
-  }, [location]);
+    return () => { cancelled = true; flush(); };
+  }, [location, reloadToken, commit, flush]);
 
-  const save = useCallback((key: keyof ScheduleSettings, value: unknown) => {
-    if (timers.current[key]) clearTimeout(timers.current[key]);
-    timers.current[key] = setTimeout(async () => {
-      setSaveState('saving');
+  // Pick up other people's changes while the tab stays open.
+  useEffect(() => {
+    if (!ready) return;
+    const gen = genRef.current;
+    let busy = false;
+    const refresh = async () => {
+      if (busy || document.visibilityState !== 'visible') return;
+      busy = true;
+      lastRefresh.current = Date.now();
       try {
-        const res = await fetch('/api/schedule-settings', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ location, key, value }),
+        const r = await fetch(`/api/schedule-settings?location=${location}&versions=1`);
+        if (!r.ok) return;
+        const body = await r.json() as { settings?: Record<string, unknown>; versions?: Record<string, number> };
+        if (gen !== genRef.current || !body.settings) return;
+        KEYS.forEach(k => {
+          const v = Number(body.versions?.[k] ?? 0);
+          if (v > (versionsRef.current[k] ?? 0)) receive(k, body.settings![k], v);
         });
-        if (!res.ok) {
-          const body = await res.json().catch(() => null) as { error?: string } | null;
-          throw new Error(body?.error ?? `Save failed (HTTP ${res.status})`);
-        }
-        setSaveError(null);
-        setSaveState('saved');
-        setTimeout(() => setSaveState('idle'), 1500);
-      } catch (e) {
-        setSaveError(e instanceof Error && e.message !== 'Failed to fetch' ? e.message : 'Save failed — check connection');
-        setSaveState('error');
-        setTimeout(() => setSaveState('idle'), 5000);
-      }
-    }, 500);
-  }, [location]);
+      } catch { /* try again next time */ } finally { busy = false; }
+    };
+    const onFocus = () => {
+      if (Date.now() - lastRefresh.current >= FOCUS_REFRESH_MIN_MS) void refresh();
+    };
+    const id = setInterval(refresh, REFRESH_MS);
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onFocus);
+    return () => {
+      clearInterval(id);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onFocus);
+    };
+  }, [ready, location, receive]);
+
+  const reload = useCallback(() => setReloadToken(t => t + 1), []);
 
   const update = useCallback(<K extends keyof ScheduleSettings>(key: K, value: ScheduleSettings[K]) => {
-    if (!canEdit) return;
-    setSettings(prev => ({ ...prev, [key]: value }));
-    save(key, value);
-  }, [save, canEdit]);
+    if (!canEdit || !readyRef.current) return;
+    // A list key's first unsaved edit is made against the version we have now.
+    if (LIST_KEYS.has(key) && deepEqual(baseRef.current[key], settingsRef.current[key])) {
+      editVersionRef.current[key] = versionsRef.current[key] ?? 0;
+    }
+    commit({ ...settingsRef.current, [key]: value });
+    const t = timers.current[key];
+    if (t) clearTimeout(t);
+    timers.current[key] = setTimeout(() => {
+      delete timers.current[key];
+      void send(key);
+    }, 500);
+  }, [canEdit, commit, send]);
 
-  useEffect(() => () => { Object.values(timers.current).forEach(clearTimeout); }, []);
-
-  return { settings, loading, loadedLocation, saveState, saveError, update };
+  return { settings, loading, loadedLocation, loadError, ready, reload, saveState, saveError, update };
 }
 
 // Paid holidays: one shared calendar for both locations (staff are paid but

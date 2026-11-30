@@ -124,7 +124,7 @@ function mondayOf(dateStr: string): Date {
 // ─── Persistence helpers ───────────────────────────────────────────────────────
 
 function useResinSettings(canEdit: boolean) {
-  const { settings, loading, saveState, saveError, update } = useScheduleSettings('Utah', canEdit);
+  const { settings, loading, loadError, reload, saveState, saveError, update } = useScheduleSettings('Utah', canEdit);
   const { holidays: paidHolidays } = usePaidHolidays();
 
   const resinDailyHours: DailyHoursMap = settings.resinDailyHours ?? {};
@@ -174,7 +174,7 @@ function useResinSettings(canEdit: boolean) {
     newHireHours, setNewHireHours,
     unavailability, setUnavailability,
     paidHolidays,
-    loading, saveState, saveError,
+    loading, loadError, reload, saveState, saveError,
   };
 }
 
@@ -216,7 +216,7 @@ export default function ResinPage({ resinQueue, canEdit = true, canViewCPO = tru
     newHireHours, setNewHireHours,
     unavailability: ownUnavailability, setUnavailability: setOwnUnavailability,
     paidHolidays,
-    loading, saveState, saveError,
+    loading, loadError, reload: reloadSettings, saveState, saveError,
   } = useResinSettings(canEdit);
   const unavailability = unavailabilityProp ?? ownUnavailability;
   const setUnavailability = onUnavailabilityChange ?? setOwnUnavailability;
@@ -662,6 +662,12 @@ export default function ResinPage({ resinQueue, canEdit = true, canViewCPO = tru
           {saveState === 'saving' && <span className="text-xs text-slate-400">Saving…</span>}
           {saveState === 'saved'  && <span className="text-xs text-emerald-500">Saved</span>}
           {saveState === 'error'  && <span className="text-xs text-red-500">{saveError ?? 'Save failed'}</span>}
+          {loadError && (
+            <span className="text-xs text-red-600 font-medium">
+              {loadError}{' '}
+              <button type="button" onClick={reloadSettings} className="underline hover:text-red-800">Retry</button>
+            </span>
+          )}
         </div>
 
         {/* Queue summary pills */}
