@@ -1419,7 +1419,7 @@ function sortByRosterOrder<T extends { id: string }>(list: T[], roster: Record<s
 // ─── PresRosterEditor ─────────────────────────────────────────────────────────
 function PresRosterEditor({ team, presRoster, onUpdateRoster, onRemove, onReorder, onRefreshRatio, deptLocation, employeeRates = {}, onTemplateChange, onResetToTemplate, onTotalTemplateChange, onRulesChange }: {
   team: (Omit<PresTeamMember, 'hours'> & { hours: unknown })[];
-  presRoster: Record<string, { ratio: number; rate: number; name: string; payType?: 'hourly'|'salary'; annualSalary?: number; role?: string; _removed?: boolean; standardWeeklyHours?: number[]; standardTotalWeeklyHours?: number[]; startDate?: string; endDate?: string; scheduleRules?: ScheduleRule[]; daysOff?: string[]; hoursOff?: Record<string, number> }>;
+  presRoster: Record<string, { ratio: number; rate: number; name: string; payType?: 'hourly'|'salary'; annualSalary?: number; role?: string; recentRatio?: number; _removed?: boolean; standardWeeklyHours?: number[]; standardTotalWeeklyHours?: number[]; startDate?: string; endDate?: string; scheduleRules?: ScheduleRule[]; daysOff?: string[]; hoursOff?: Record<string, number> }>;
   onUpdateRoster: (id: string, field: 'ratio' | 'rate' | 'name' | 'payType' | 'annualSalary' | 'role' | 'excludeFromCost' | 'startDate' | 'endDate', val: string | number | boolean) => void;
   onRemove: (id: string) => void;
   onReorder: (newOrder: string[]) => void;
@@ -1474,8 +1474,19 @@ function PresRosterEditor({ team, presRoster, onUpdateRoster, onRemove, onReorde
                 <input type="number" value={m.ratio} step="0.05" min="0.05"
                   onChange={e => onUpdateRoster(m.id, 'ratio', parseFloat(e.target.value) || 0)}
                   className="w-full border border-slate-200 rounded px-2 py-1.5 text-sm text-center text-slate-700 bg-white focus:outline-none focus:ring-1 focus:ring-indigo-300" />
-                <button onClick={() => onRefreshRatio(m.id, m.name)} title="Update from last 4 weeks"
-                  className="text-slate-300 hover:text-indigo-500 transition-colors text-sm shrink-0">↻</button>
+                {(() => {
+                  // Recent pace updates on its own; the ratio (and so Goal)
+                  // only moves when someone clicks ↻ or types a new one.
+                  const pace = presRoster[m.id]?.recentRatio;
+                  const differs = pace !== undefined && Math.abs(pace - m.ratio) >= 0.01;
+                  return (
+                    <button onClick={() => onRefreshRatio(m.id, m.name)}
+                      title={differs
+                        ? `Recent pace (last 4 weeks): ${pace!.toFixed(2)}. Click to make it this person's ratio, which also sets their Goal.`
+                        : 'Update from last 4 weeks. This also sets their Goal.'}
+                      className={`${differs ? 'text-indigo-500' : 'text-slate-300'} hover:text-indigo-600 transition-colors text-sm shrink-0`}>↻</button>
+                  );
+                })()}
               </div>
               <ArchiveButton onClick={() => onRemove(m.id)} />
             </div>
@@ -1618,7 +1629,7 @@ function PreservationSection({ location, preservationQueue, countsLoading, teamA
   onPresCheckCountsChange: (next: DailyHoursMap) => void;
   onPresDailyHoursChange:(h: DailyHoursMap) => void;
   onPresCheckHoursChange:(h: DailyHoursMap) => void;
-  presRoster:            Record<string, { ratio: number; rate: number; name: string; payType?: 'hourly'|'salary'; annualSalary?: number; _removed?: boolean; _order?: number; standardWeeklyHours?: number[]; standardTotalWeeklyHours?: number[]; startDate?: string; endDate?: string; scheduleRules?: ScheduleRule[]; daysOff?: string[]; hoursOff?: Record<string, number> }>;
+  presRoster:            Record<string, { ratio: number; recentRatio?: number; rate: number; name: string; payType?: 'hourly'|'salary'; annualSalary?: number; _removed?: boolean; _order?: number; standardWeeklyHours?: number[]; standardTotalWeeklyHours?: number[]; startDate?: string; endDate?: string; scheduleRules?: ScheduleRule[]; daysOff?: string[]; hoursOff?: Record<string, number> }>;
   employeeRates?:         Record<string, { hourlyRate: number; annualSalary: number; payType: 'hourly'|'salary' }>;
   presSettings:          { dateFrom?: string; dateTo?: string; weekOverrides?: Record<string, { ut: number; ga: number }>; dayPcts?: number[]; flowDayPcts?: number[]; flowCarryIn?: Record<string, { ut?: number; ga?: number }>; dayOverrides?: Record<string, { ut: number; ga: number }>; dailyReceived?: Record<string, number>; checkSettings?: { c1Min?: number; c1Max?: number; c2Min?: number; c2Max?: number; c3Min?: number; c3Max?: number; c1Mins?: number; c2Mins?: number; c3Mins?: number } };
   mgrTotalHours:         Record<string, Record<string, number>>;
@@ -2026,7 +2037,10 @@ function PreservationSection({ location, preservationQueue, countsLoading, teamA
         hardcodedDefault: m.defaultHrs,
         employment: { weekIso, startDate: presRoster[m.id]?.startDate, endDate: presRoster[m.id]?.endDate, rules: presRoster[m.id]?.scheduleRules, daysOff: presRoster[m.id]?.daysOff, hoursOff: presRoster[m.id]?.hoursOff }, holidays: paidHolidays,
       });
-      totalOrders += m.ratio > 0 ? prodH / m.ratio : 0;
+      // A forecast, so recent pace first (see syncRosterRatios); the
+      // manager-set ratio is the fallback and stays what Goal uses.
+      const pace = presRoster[m.id]?.recentRatio ?? m.ratio;
+      totalOrders += pace > 0 ? prodH / pace : 0;
       totalHours  += prodH;
     });
     return { totalOrders, totalHours };
@@ -2384,7 +2398,7 @@ function PreservationSection({ location, preservationQueue, countsLoading, teamA
               + Add team member
             </button>
             <ArchivedMembers members={buildPresTeam(true).filter(m => presRoster[m.id]?._removed)} onRestore={handleRestoreMember} />
-            <p className="mt-3 text-xs text-slate-400"><strong>Ratio:</strong> hours per order. e.g. 0.7 = 1 order takes 0.7 hrs.</p>
+            <p className="mt-3 text-xs text-slate-400"><strong>Ratio:</strong> hours per order. e.g. 0.7 = 1 order takes 0.7 hrs. Goal uses this ratio (or the tier target, if lower), so it only changes when you edit it or click ↻. A blue ↻ means their last 4 weeks ran at a different pace (hover to see it); capacity forecasts already use that recent pace.</p>
           </div>
           </ReadOnlyGate>
         )}
@@ -4690,9 +4704,12 @@ export function SchedulePage({
       .catch(() => {});
   }, [location]);
 
-  // Keep Preservation roster ratios current: once this location's saved
-  // settings are in, set each member's ratio from their last few complete
-  // weeks of actuals (see ratioFromActuals). Fetched separately from
+  // Keep Preservation's recent pace current: once this location's saved
+  // settings are in, set each member's recentRatio from their last few
+  // complete weeks of actuals (see ratioFromActuals). Only recentRatio —
+  // `ratio` feeds Goal (min of ratio and tier target), so it changes only
+  // when a manager edits it or clicks ↻; otherwise one fast month would
+  // quietly tighten everyone's goal. Fetched separately from
   // teamActuals above so a quick location switch can't pair one site's
   // actuals with the other's roster. Editors only — it saves the roster.
   const presRosterRef = useRef(settings.presRoster);

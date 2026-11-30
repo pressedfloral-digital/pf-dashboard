@@ -61,6 +61,10 @@ export interface PresSettings {
 export interface TeamRoster {
   [memberId: string]: {
     ratio: number; rate: number; name: string; payType?: 'hourly'|'salary'; annualSalary?: number;
+    // Recent pace (hours per unit over their last few complete weeks), kept
+    // current automatically — Preservation only, see syncRosterRatios.
+    // Forecasts use it; Goal uses `ratio`, which only a manager changes.
+    recentRatio?: number; recentRatioWeek?: string;
     isManager?: boolean; role?: 'specialist'|'senior'|'master'; _removed?: boolean; _order?: number;
     // Standard Mon-Sun hours (index 0=Monday..6=Sunday) — see DesignerRoster.
     standardWeeklyHours?: number[];

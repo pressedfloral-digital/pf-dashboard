@@ -1,5 +1,7 @@
-// A roster member's ratio (hours per unit) from their own recent actuals —
-// what the roster editor's ↻ button and Preservation's auto-sync write.
+// A roster member's ratio (hours per unit) from their own recent actuals.
+// The roster editor's ↻ button writes it to `ratio` (the manager-set ratio
+// that Goal uses); Preservation's auto-sync writes it to `recentRatio` only,
+// so a fast month updates forecasts without tightening anyone's Goal.
 // Client-safe: no server imports.
 import { samePayrollPerson } from './payrollNames';
 
@@ -62,10 +64,13 @@ export function ratioFromActuals(
 }
 
 /**
- * The roster with every active member's ratio set from their actuals, or null
- * when nothing would change (so callers can skip the save).
+ * The roster with every active member's `recentRatio` (their recent pace) set
+ * from their actuals, or null when nothing would change (so callers can skip
+ * the save). Never touches `ratio`: that one only changes when a manager
+ * edits it or clicks ↻, so Goal (min of ratio and tier target) doesn't move
+ * on its own. Estimates and capacity forecasts read `recentRatio ?? ratio`.
  */
-export function syncRosterRatios<T extends { name?: string; ratio?: number; _removed?: boolean }>(
+export function syncRosterRatios<T extends { name?: string; recentRatio?: number; recentRatioWeek?: string; _removed?: boolean }>(
   roster:        Record<string, T>,
   rows:          RatioActualRow[],
   department:    string,
@@ -75,9 +80,9 @@ export function syncRosterRatios<T extends { name?: string; ratio?: number; _rem
   for (const [id, member] of Object.entries(roster)) {
     if (member._removed || !member.name) continue;
     const ratio = ratioFromActuals(rows, department, member.name, currentMonday);
-    if (ratio === null || ratio === member.ratio) continue;
+    if (ratio === null || (ratio === member.recentRatio && member.recentRatioWeek === currentMonday)) continue;
     next ??= { ...roster };
-    next[id] = { ...member, ratio };
+    next[id] = { ...member, recentRatio: ratio, recentRatioWeek: currentMonday };
   }
   return next;
 }

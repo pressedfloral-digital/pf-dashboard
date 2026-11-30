@@ -5,6 +5,7 @@ import { DEPARTMENT_MANAGERS, getSalaryMgrCostSplitForWeeks, isActiveGm, PTO_RAT
 import { fetchAllRows } from '@/lib/fetchAllRows';
 import { filterToHistoricalsRows, HISTORICALS_ROSTER_KEYS } from '@/lib/historicalsRows';
 import { hasBearerSecret } from '@/lib/bearerSecret';
+import { indexRosterHistory, buildManagerLookup, type RosterHistoryRow } from '@/lib/rosterHistory';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -78,26 +79,9 @@ function weeksInMonth(weekOfs: string[], monthKey: string): string[] {
 // useHistoricalMetrics.ts). Update that file when a manager changes.
 
 // Which team_member_week_actuals rows belong to a manager, so Combined ratio
-// can exclude their hours AND their production — mirrors buildManagerNameSet
-// in src/app/api/kpis/route.ts. Built from the live roster's isManager flag.
-function buildManagerNameSet(rosterRows: RosterSettingRow[]): Set<string> {
-  const deptByKey: Record<string, string> = {
-    designRoster: 'Design', presRoster: 'Preservation', ffRoster: 'Fulfillment',
-  };
-  const set = new Set<string>();
-  for (const row of rosterRows) {
-    const dept = deptByKey[row.key];
-    if (!dept) continue;
-    const roster = row.value as Record<string, { name?: string; isManager?: boolean }> | null;
-    if (!roster) continue;
-    for (const member of Object.values(roster)) {
-      if (member?.isManager && member.name) {
-        set.add(`${row.location}|${dept}|${member.name.trim().toLowerCase()}`);
-      }
-    }
-  }
-  return set;
-}
+// can exclude their hours AND their production: buildManagerLookup in
+// src/lib/rosterHistory.ts, shared with /api/kpis — the roster's isManager
+// flag as it was in each row's own week.
 
 // Departments included in blended CPO (all except Resin)
 const BLENDED_DEPTS = ['Design', 'Preservation', 'Fulfillment', 'G&A'];
@@ -196,7 +180,19 @@ export async function GET(req: NextRequest) {
       .select('location,key,value')
       .in('key', HISTORICALS_ROSTER_KEYS);
     if (rosterError) throw rosterError;
-    const managerNames = buildManagerNameSet(rosterData ?? []);
+    // Optional, like the sheet backfill below: without the table, past weeks
+    // use the live roster's manager flags as before.
+    const rosterHistoryRows = await fetchAllRows<RosterHistoryRow>((from, to) =>
+      supabase
+        .from('roster_member_history')
+        .select('location,roster_key,member_id,effective_week,name,ratio,role,is_manager,pay_type,hourly_rate,annual_salary,removed,source')
+        .order('id')
+        .range(from, to)
+    ).catch(e => {
+      console.warn('roster_member_history unavailable, using the live roster for past weeks:', e);
+      return [] as RosterHistoryRow[];
+    });
+    const isManager = buildManagerLookup(rosterData ?? [], indexRosterHistory(rosterHistoryRows));
 
     // ── Fetch Ops-sheet backfill (pre-dashboard weeks) ───────────────────────
     // Optional history, same as /api/kpis: if a table isn't there the
@@ -312,7 +308,7 @@ export async function GET(req: NextRequest) {
           const dept = normalizeDeptForScorecard(row.department);
           productionByDept[dept] = (productionByDept[dept] ?? 0) + row.actual_orders;
           hoursByDept[dept]      = (hoursByDept[dept]      ?? 0) + row.actual_hours;
-          const isMgr = managerNames.has(`${loc}|${dept}|${row.member_name.trim().toLowerCase()}`);
+          const isMgr = isManager(loc, dept, row.member_name, row.week_of);
           if (!isMgr) {
             ratioHoursByDept[dept]      = (ratioHoursByDept[dept]      ?? 0) + row.actual_hours;
             ratioProductionByDept[dept] = (ratioProductionByDept[dept] ?? 0) + row.actual_orders;
@@ -405,7 +401,7 @@ export async function GET(req: NextRequest) {
           }
         }
 
-        // G&A has no manager-exclusion roster of its own (buildManagerNameSet
+        // G&A has no manager-exclusion roster of its own (buildManagerLookup
         // only covers Design/Preservation/Fulfillment) — its hours stay as-is.
         const gaHours = ratioHoursByDept['G&A'] ?? 0;
         if (gaHours > 0 && ratioTotalProductionOrders > 0) {
