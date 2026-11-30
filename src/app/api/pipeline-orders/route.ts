@@ -2,10 +2,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@clerk/nextjs/server';
 import { pfGetAll, pfPost, fmtDate } from '@/lib/pf-api';
 import { supabase } from '@/lib/supabase';
+import { weeklyReportLineKeyer } from '@/lib/weeklyReportLineKey';
 
 export const maxDuration = 120;
 
 interface WeeklyReportItem {
+  orderProductUuid?: string;
   orderNumber?: string | number;
   shopifyOrderNumber?: string | number;
   orderName?: string;
@@ -91,7 +93,8 @@ export async function GET(req: NextRequest) {
     }
 
     // Fetch all months in parallel batches of 8
-    const seen   = new Set<string>();
+    // One entry per order product, identical lines included.
+    const lineKey = weeklyReportLineKeyer();
     const orders: { id: string; num: string; name: string; variant: string; orderDate: string; eventDate: string; staff: string; enteredAt: string; days: number; daysLabel: string; location: string }[] = [];
 
     for (let i = 0; i < paths.length; i += 8) {
@@ -104,9 +107,8 @@ export async function GET(req: NextRequest) {
           if (location !== 'All' && item.location && item.location !== location) return;
           const num = String(item.orderNumber ?? item.shopifyOrderNumber ?? '');
           if (!num) return;
-          const id = `${num}|${item.variantTitle ?? ''}`;
-          if (seen.has(id)) return;
-          seen.add(id);
+          const id = lineKey(num, item);
+          if (id === null) return;
           // Use orderDateUpdated (status change) if available, else fall back to order received date
           const statusDateStr = item.orderDateUpdated ?? item.originalOrderDate ?? null;
           const days = statusDateStr

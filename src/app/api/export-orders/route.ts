@@ -1,12 +1,14 @@
 import { NextResponse } from 'next/server';
 import { auth } from '@clerk/nextjs/server';
 import { pfGetAll, fmtDate } from '@/lib/pf-api';
+import { weeklyReportLineKeyer } from '@/lib/weeklyReportLineKey';
 
 export const maxDuration = 120;
 
 const EXPORT_STATUSES = new Set(['readyToFrame', 'readyToSeal']);
 
 interface WeeklyReportItem {
+  orderProductUuid?: string;
   orderNumber?: string | number;
   shopifyOrderNumber?: string | number;
   orderName?: string;
@@ -42,7 +44,8 @@ export async function GET() {
       );
     }
 
-    const seen = new Set<string>();
+    // One entry per order product, identical lines included.
+    const lineKey = weeklyReportLineKeyer();
     const orders: { num: string; name: string; variant: string; status: string; location: string; orderDate: string; eventDate: string }[] = [];
 
     // Fetch all months in parallel batches of 9
@@ -54,9 +57,8 @@ export async function GET() {
           if (!item.status || !EXPORT_STATUSES.has(item.status)) return;
           const num = String(item.orderNumber ?? item.shopifyOrderNumber ?? '');
           if (!num) return;
-          const id = `${num}|${item.variantTitle ?? ''}`;
-          if (seen.has(id)) return;
-          seen.add(id);
+          const id = lineKey(num, item);
+          if (id === null) return;
           orders.push({
             num,
             name: item.orderName ?? '',
