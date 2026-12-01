@@ -104,6 +104,12 @@ export const MANAGER_PTO: ManagerPto[] = [
   { name: 'Bella DePrima', location: 'Utah', weekOf: '2026-09-28', hours: 24 }, // Sep 30–Oct 2
   { name: 'Bella DePrima', location: 'Utah', weekOf: '2026-10-05', hours: 40 }, // Oct 5–9
   { name: 'Bella DePrima', location: 'Utah', weekOf: '2026-10-19', hours: 16 }, // Oct 19 + Oct 23
+  // Jennika Merrill — from her Utah Design schedule days off (Thanksgiving
+  // Nov 26 is the company holiday, not PTO).
+  { name: 'Jennika Merrill', location: 'Utah', weekOf: '2026-11-02', hours: 8 },  // Nov 2
+  { name: 'Jennika Merrill', location: 'Utah', weekOf: '2026-11-23', hours: 24 }, // Nov 24, 25, 27
+  { name: 'Jennika Merrill', location: 'Utah', weekOf: '2026-12-21', hours: 32 }, // Dec 21–24
+  { name: 'Jennika Merrill', location: 'Utah', weekOf: '2026-12-28', hours: 16 }, // Dec 28 + Dec 31
 ];
 
 // How many weeks before a PTO week set the manager's normal cost per order.
