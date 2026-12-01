@@ -22,14 +22,21 @@ test('a manager can enter orders on a Resin row an hours-only edit labelled auto
   assert.deepEqual(plan, { needsAdmin: false, ordersSource: 'manual' });
 });
 
-test('a new Resin row from an hours-only edit is manual, since Resin is never synced', () => {
-  const plan = planOrdersSource({ ...base, department: 'Resin', existing: null });
-  assert.equal(plan.ordersSource, 'manual');
+test('a new row from an hours-only edit stays auto so the sync fills orders — Resin same as Design', () => {
+  for (const department of ['preservation', 'design', 'fulfillment', 'Resin']) {
+    assert.equal(planOrdersSource({ ...base, department, existing: null }).ordersSource, 'auto', department);
+  }
 });
 
-test('a new synced-department row from an hours-only edit stays auto so the sync fills orders', () => {
-  const plan = planOrdersSource({ ...base, department: 'preservation', existing: null });
-  assert.equal(plan.ordersSource, 'auto');
+test('a department the sync never covers keeps hours-only rows manual', () => {
+  assert.equal(planOrdersSource({ ...base, department: 'bloom_stock', existing: null }).ordersSource, 'manual');
+});
+
+test('only an admin can change a synced Resin count, same as Design', () => {
+  const existing = { actual_orders: 30, orders_source: 'auto', synced_orders: 30 };
+  const args = { ...base, department: 'Resin', existing, actualOrders: 35, ordersEdited: true };
+  assert.equal(planOrdersSource(args).needsAdmin, true);
+  assert.equal(planOrdersSource({ ...args, isAdmin: true }).ordersSource, 'manual');
 });
 
 test('an hours-only edit keeps a manual row manual', () => {

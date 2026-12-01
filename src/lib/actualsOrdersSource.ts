@@ -4,8 +4,10 @@
 // (src/app/api/cron/sync-production-actuals) never overwrites it. 'auto' means
 // the sync owns the count. The sync never touches actual_hours either way.
 
-/** Departments whose order counts the production sync fills in. */
-const SYNCED_DEPARTMENTS = new Set(['preservation', 'design', 'fulfillment']);
+/** Departments whose order counts the production sync fills in. Resin
+ *  follows the same rule as Design (its sync lands in PR #174); until then
+ *  nothing writes synced_orders for Resin, so it is never admin-locked. */
+const SYNCED_DEPARTMENTS = new Set(['preservation', 'design', 'fulfillment', 'resin']);
 
 export interface ExistingActualsRow {
   actual_orders: number | string | null;
@@ -30,8 +32,8 @@ export function planOrdersSource(args: {
   const { existing, department, actualOrders, ordersEdited, isAdmin } = args;
   const ordersChanged = Number(existing?.actual_orders ?? 0) !== Number(actualOrders);
   // Only a count the sync actually wrote is protected. A row merely labelled
-  // 'auto' (e.g. created by an hours-only edit, or in Resin, which the sync
-  // never covers) has no synced count to protect.
+  // 'auto' (e.g. created by an hours-only edit before any sync ran) has no
+  // synced count to protect.
   const syncOwned = existing?.orders_source === 'auto' && existing.synced_orders != null;
 
   if (syncOwned && ordersChanged && !isAdmin) return { needsAdmin: true, ordersSource: 'auto' };
