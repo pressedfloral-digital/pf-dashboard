@@ -5,6 +5,7 @@
 // pill on today, and coloured day blocks that turn into an input on click.
 
 import { useRef, useState, type ReactNode } from 'react';
+import { addIsoDays, rangeDays, describeSkips, MAX_BATCH_DAYS, type BatchOptions, type BatchResult } from '@/lib/batchGoals';
 
 export type ShiftTone = 'design' | 'preservation' | 'fulfillment' | 'resin' | 'bloomstock';
 
@@ -316,30 +317,49 @@ export function BatchGoalButton({ selection, disabled }: { selection: CellSelect
 }
 
 // Bar shown under the grid header while selecting. `onApply` gets the
-// selected cells and either a goal (output units) or hours; it returns how
-// many cells were skipped (e.g. no ratio) so the bar can say so.
-export function BatchGoalBar({ selection, unit, onApply }: {
+// selected cells, either a goal (output units) or hours, and the date range
+// to repeat them over (defaults to the week on screen). It returns how many
+// days were set and why any were skipped (unavailable, time off, …).
+const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const fmtShort = (iso: string) => { const [, m, d] = iso.split('-').map(Number); return `${MONTHS[m - 1]} ${d}`; };
+
+export function BatchGoalBar({ selection, unit, weekIso, onApply }: {
   selection: CellSelection;
   unit:      string;
-  onApply:   (cells: SelectedCell[], value: { goal: number } | { hours: number }) => number;
+  weekIso:   string;   // Monday of the week on screen — the default range
+  onApply:   (cells: SelectedCell[], value: { goal: number } | { hours: number }, opts: BatchOptions) => BatchResult;
 }) {
+  const weekEnd = addIsoDays(weekIso, 6);
   const [mode, setMode] = useState<'goal' | 'hours'>('goal');
   const [val, setVal] = useState('');
-  const [msg, setMsg] = useState<string | null>(null);
+  const [start, setStart] = useState(weekIso);
+  const [end, setEnd] = useState(weekEnd);
+  const [respectAvailability, setRespectAvailability] = useState(true);
+  const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null);
+  const [lastWeek, setLastWeek] = useState(weekIso);
+  if (lastWeek !== weekIso) { setLastWeek(weekIso); setStart(weekIso); setEnd(weekEnd); }
   if (!selection.active) return null;
   const n = selection.count;
+  const days = rangeDays(start, end);
+  const rangeError = days === 0 ? 'End date is before start date' : days > MAX_BATCH_DAYS ? 'Pick a range of a year or less' : null;
+  const isThisWeek = start === weekIso && end === weekEnd;
   const apply = () => {
     const v = parseFloat(val);
-    if (!(v >= 0) || n === 0) return;
-    const skipped = onApply(selection.cells(), mode === 'goal' ? { goal: v } : { hours: v });
-    setMsg(`Set ${n - skipped} day${n - skipped === 1 ? '' : 's'} to ${v} ${mode === 'goal' ? unit : 'h'}${skipped ? ` · skipped ${skipped} with no ratio` : ''}`);
+    if (!(v >= 0) || n === 0 || rangeError) return;
+    const { applied, skipped } = onApply(selection.cells(), mode === 'goal' ? { goal: v } : { hours: v }, { start, end, respectAvailability });
+    const skips = describeSkips(skipped);
+    setMsg({
+      ok: applied > 0,
+      text: `Set ${applied} day${applied === 1 ? '' : 's'} to ${v} ${mode === 'goal' ? unit : 'h'}${isThisWeek ? '' : ` · ${fmtShort(start)} – ${fmtShort(end)}`}${skips ? ` · ${skips}` : ''}`,
+    });
     selection.clear();
   };
+  const dateCls = 'rounded border border-indigo-200 bg-white px-1.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-300';
   return (
     <div className="flex flex-wrap items-center gap-2 border-b border-indigo-100 bg-indigo-50/60 px-5 py-2 text-xs text-indigo-900">
       <span className="font-medium">{n} selected</span>
       <span className="text-indigo-700/70">Click days to select · click a name for their whole week · click a day header for everyone that day</span>
-      <div className="ml-auto flex items-center gap-1.5">
+      <div className="ml-auto flex flex-wrap items-center gap-1.5">
         <div className="flex overflow-hidden rounded-md border border-indigo-200 text-[11px]">
           {(['goal', 'hours'] as const).map(m => (
             <button key={m} type="button" onClick={() => setMode(m)}
@@ -352,14 +372,30 @@ export function BatchGoalBar({ selection, unit, onApply }: {
           onChange={e => { setVal(e.target.value); setMsg(null); }}
           onKeyDown={e => { if (e.key === 'Enter') apply(); }}
           className="w-20 rounded border border-indigo-200 bg-white px-1.5 py-1 text-center text-xs focus:outline-none focus:ring-2 focus:ring-indigo-300" />
-        <button type="button" onClick={apply} disabled={n === 0 || val === ''}
+        <span className="text-indigo-700/80" title="The selected days repeat every week between these dates">from</span>
+        <input type="date" value={start} aria-label="Batch start date" onChange={e => { setStart(e.target.value); setMsg(null); }} className={dateCls} />
+        <span className="text-indigo-700/80">to</span>
+        <input type="date" value={end} min={start} aria-label="Batch end date" onChange={e => { setEnd(e.target.value); setMsg(null); }} className={dateCls} />
+        {!isThisWeek && (
+          <button type="button" onClick={() => { setStart(weekIso); setEnd(weekEnd); }} title="Back to just the week on screen"
+            className="text-[11px] text-indigo-600 underline decoration-dotted hover:text-indigo-800">this week</button>
+        )}
+        <label className="flex cursor-pointer select-none items-center gap-1 text-indigo-800" title="Leave days empty when someone is marked unavailable or has no available time that day">
+          <input type="checkbox" checked={respectAvailability} onChange={e => setRespectAvailability(e.target.checked)} className="rounded" />
+          Skip unavailable
+        </label>
+        <button type="button" onClick={apply} disabled={n === 0 || val === '' || !!rangeError}
           className="rounded bg-indigo-600 px-2.5 py-1 font-medium text-white hover:bg-indigo-700 disabled:opacity-40">
-          Apply to {n}
+          Apply
         </button>
         <button type="button" onClick={selection.clear} disabled={n === 0}
           className="rounded border border-indigo-200 bg-white px-2 py-1 text-indigo-700 hover:bg-indigo-50 disabled:opacity-40">Clear</button>
       </div>
-      {msg && <div className="w-full text-[11px] font-medium text-emerald-700">{msg}</div>}
+      {!isThisWeek && !rangeError && n > 0 && (
+        <div className="w-full text-[11px] text-indigo-700/80">The selected weekdays repeat every week from {fmtShort(start)} to {fmtShort(end)}.</div>
+      )}
+      {rangeError && <div className="w-full text-[11px] font-medium text-red-600">{rangeError}</div>}
+      {msg && <div className={`w-full text-[11px] font-medium ${msg.ok ? 'text-emerald-700' : 'text-amber-700'}`}>{msg.text}</div>}
     </div>
   );
 }

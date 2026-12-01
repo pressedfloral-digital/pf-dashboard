@@ -13,14 +13,15 @@ import { DeptKpiBars } from './DeptKpiBars';
 import { useKpiMetrics } from '@/hooks/useKpiMetrics';
 import { useScheduleSettings, usePaidHolidays } from './useScheduleSettings';
 import { getMondayDate, isoMonday, isoMondayFromDate, getWeekLabel, getMonthKey, getISOWeekNumber } from '@/lib/weekDates';
-import { InputModeToggle, round2, hoursFromOutput, type InputMode } from './InputModeToggle';
+import { InputModeToggle, round2, type InputMode } from './InputModeToggle';
+import { planBatch, applyWrites, type BatchOptions } from '@/lib/batchGoals';
 import { distributeHours, resolveDayHours, resolveWeekHours, resolveWeekHoursBoth, isWithinEmployment, applyTimeOff, hoursOffOn, baseDailyArray, WEEKDAY_LABELS, type DailyHoursMap, type ScheduleRule } from '@/lib/scheduleResolution';
 import { BloomUpdateModal, BloomHistoryModal, type BloomUpdateRow } from './BloomUpdateModal';
 import { EmploymentDatesEditor } from './EmploymentDatesEditor';
 import { TimeOffCalendar, toTimeOffMember, type TimeOffPatch } from './TimeOffCalendar';
 import { AddTimeOffButton } from './AddTimeOff';
 import { MemberTierBadges, useIsFlexing } from './MemberTierBadge';
-import { AddUnavailabilityButton, AvailabilityChips, ScheduledTimeBox, entriesOn, isUnavailableAllDay, withStandardPreferred, withDefaultUnavailable, useShowAvailability, standardHoursOn, availableOn, type UnavailabilityEntry } from './Unavailability';
+import { batchRules, AddUnavailabilityButton, AvailabilityChips, ScheduledTimeBox, entriesOn, isUnavailableAllDay, withStandardPreferred, withDefaultUnavailable, useShowAvailability, standardHoursOn, availableOn, type UnavailabilityEntry } from './Unavailability';
 import { GridViewMenu, useGridView, HIDE_WEEKEND } from './GridView';
 import { ArchiveButton, ArchivedMembers, PersonCell, DayHead, InlineNumber, ShiftBlock, OffBlock, SHIFT_TONE, SHIFT_LABEL, useDraggableOrder, useRowDrag, type ShiftTone, HoursGoalLines, useCellSelection, SelectOverlay, BatchGoalButton, BatchGoalBar, type SelectedCell } from './ScheduleBlocks';
 import { useVisibleManagerCPO } from '@/hooks/useVisibleManagerCPO';
@@ -2164,19 +2165,13 @@ function PreservationSection({ location, preservationQueue, countsLoading, teamA
   }
   // Row/column selection only picks days you can see (weekend may be hidden) that aren't days off.
   const presPickable = (id: string, di: number) => (view.weekend || di < 5) && !presIsOff(id, di);
-  function applyPresBatch(cells: SelectedCell[], v: { goal: number } | { hours: number }) {
-    let skipped = 0;
-    const vals: (SelectedCell & { val: number })[] = [];
-    for (const c of cells) {
-      const m = team.find(x => x.id === c.id);
-      if (!m || presIsOff(c.id, c.di)) { skipped++; continue; }
-      if ('goal' in v) {
-        if (!(m.ratio > 0)) { skipped++; continue; }
-        vals.push({ ...c, val: hoursFromOutput(v.goal, m.ratio) });
-      } else vals.push({ ...c, val: v.hours });
-    }
-    if (vals.length) updateDailyHoursMany(vals);
-    return skipped;
+  function applyPresBatch(cells: SelectedCell[], v: { goal: number } | { hours: number }, opts: BatchOptions) {
+    const { writes, result } = planBatch(cells, v, opts, batchRules({
+      roster: id => presRoster[id], ratio: id => team.find(x => x.id === id)?.ratio,
+      unavailability, holidays: paidHolidays,
+    }));
+    if (writes.length) onPresDailyHoursChange(applyWrites(presDailyHours, writes, (m, key, w) => baseDailyArray(m, key, presHours[w.id]?.[w.weekIso], isoMonday(0))));
+    return result;
   }
 
   function updateCheckHours(memberId: string, dayIdx: number, val: number) {
@@ -2444,7 +2439,7 @@ function PreservationSection({ location, preservationQueue, countsLoading, teamA
                   <button onClick={() => setPresThisWeekOffset(Math.min(maxPresThisWeekOffset, presThisWeekOffset + 1))} disabled={presThisWeekOffset >= maxPresThisWeekOffset} className="px-2 py-1 text-xs border border-slate-200 rounded text-slate-600 hover:bg-slate-50 disabled:opacity-30">Next →</button>
                 </div>
               </div>
-              <BatchGoalBar selection={presSel} unit="ord" onApply={applyPresBatch} />
+              <BatchGoalBar selection={presSel} unit="ord" weekIso={isoMonday(presThisWeekOffset)} onApply={applyPresBatch} />
               <div className="overflow-x-auto">
                 <table className={`min-w-full text-xs ${view.weekend ? '' : HIDE_WEEKEND}`}>
                   <thead>
@@ -3473,19 +3468,17 @@ function FulfillmentSection({ location, fulfillmentQueue, countsLoading, teamAct
         const isFFOff = (id: string, di: number) => !!ffRoster[id]?.daysOff?.includes(days[di]?.iso ?? '');
         // Row/column selection only picks days you can see (weekend may be hidden) that aren't days off.
         const ffPickable = (id: string, di: number) => (view.weekend || di < 5) && !isFFOff(id, di);
-        function applyFFBatch(cells: SelectedCell[], v: { goal: number } | { hours: number }) {
-          let skipped = 0;
-          const vals: (SelectedCell & { val: number })[] = [];
-          for (const c of cells) {
-            const m = team.find(x => x.id === c.id);
-            if (!m || isFFOff(c.id, c.di)) { skipped++; continue; }
-            if ('goal' in v) {
-              if (!(m.ratio > 0)) { skipped++; continue; }
-              vals.push({ ...c, val: hoursFromOutput(v.goal, m.ratio) });
-            } else vals.push({ ...c, val: v.hours });
+        function applyFFBatch(cells: SelectedCell[], v: { goal: number } | { hours: number }, opts: BatchOptions) {
+          const { writes, result } = planBatch(cells, v, opts, batchRules({
+            roster: id => ffRoster[id], ratio: id => team.find(x => x.id === id)?.ratio,
+            unavailability, holidays: paidHolidays,
+          }));
+          if (writes.length) {
+            const next = applyWrites(ffDailyHours, writes, (m, key, w) => baseDailyArray(m, key, ffHours[w.id]?.[w.weekIso], isoMonday(0)));
+            setFfDailyHours(next);
+            onFfDailyHoursChange?.(next);
           }
-          if (vals.length) setFFHMany(vals);
-          return skipped;
+          return result;
         }
         function getMgrTotalFFH(id: string, di: number) {
           const weekIso = isoMonday(ffThisWeekOffset);
@@ -3553,7 +3546,7 @@ function FulfillmentSection({ location, fulfillmentQueue, countsLoading, teamAct
                 <button onClick={() => setFfThisWeekOffset(Math.min(maxFfThisWeekOffset, ffThisWeekOffset + 1))} disabled={ffThisWeekOffset >= maxFfThisWeekOffset} className="px-2 py-1 text-xs border border-slate-200 rounded text-slate-600 hover:bg-slate-50 disabled:opacity-30">Next →</button>
               </div>
             </div>
-            <BatchGoalBar selection={ffSel} unit="ord" onApply={applyFFBatch} />
+            <BatchGoalBar selection={ffSel} unit="ord" weekIso={isoMonday(ffThisWeekOffset)} onApply={applyFFBatch} />
             <div className="overflow-x-auto">
               <table className={`min-w-full text-xs ${view.weekend ? '' : HIDE_WEEKEND}`}>
                 <thead>
@@ -6088,19 +6081,17 @@ export function SchedulePage({
             const isDesignOff = (id: string, di: number) => !!settings.designRoster[id]?.daysOff?.includes(days[di]?.iso ?? '');
             // Row/column selection only picks days you can see (weekend may be hidden) that aren't days off.
             const designPickable = (id: string, di: number) => (view.weekend || di < 5) && !isDesignOff(id, di);
-            function applyDesignBatch(cells: SelectedCell[], v: { goal: number } | { hours: number }) {
-              let skipped = 0;
-              const vals: (SelectedCell & { val: number })[] = [];
-              for (const c of cells) {
-                const d = designers.find(x => x.id === c.id);
-                if (!d || isDesignOff(c.id, c.di)) { skipped++; continue; }
-                if ('goal' in v) {
-                  if (!(d.ratio > 0)) { skipped++; continue; }
-                  vals.push({ ...c, val: hoursFromOutput(v.goal, d.ratio) });
-                } else vals.push({ ...c, val: v.hours });
+            function applyDesignBatch(cells: SelectedCell[], v: { goal: number } | { hours: number }, opts: BatchOptions) {
+              const { writes, result } = planBatch(cells, v, opts, batchRules({
+                roster: id => settings.designRoster[id], ratio: id => designers.find(x => x.id === id)?.ratio,
+                unavailability: settings.unavailability, holidays: paidHolidays,
+              }));
+              if (writes.length) {
+                const next = applyWrites(designDailyHours, writes, (m, key, w) => baseDailyArray(m, key, settings.designHours[w.id]?.[w.weekIso], isoMonday(0)));
+                setDesignDailyHours(next);
+                update('designDailyHours', next);
               }
-              if (vals.length) setDHMany(vals);
-              return skipped;
+              return result;
             }
             function getMgrTotalDH(id: string, di: number) {
               const weekIso = isoMonday(designThisWeekOffset);
@@ -6161,7 +6152,7 @@ export function SchedulePage({
                     <button onClick={() => setDesignThisWeekOffset(Math.min(maxDesignThisWeekOffset, designThisWeekOffset + 1))} disabled={designThisWeekOffset >= maxDesignThisWeekOffset} className="px-2 py-1 text-xs border border-slate-200 rounded text-slate-600 hover:bg-slate-50 disabled:opacity-30">Next →</button>
                   </div>
                 </div>
-                <BatchGoalBar selection={designSel} unit="frames" onApply={applyDesignBatch} />
+                <BatchGoalBar selection={designSel} unit="frames" weekIso={isoMonday(designThisWeekOffset)} onApply={applyDesignBatch} />
                 <div className="overflow-x-auto">
                   <table className={`min-w-full text-xs ${view.weekend ? '' : HIDE_WEEKEND}`}>
                     <thead>

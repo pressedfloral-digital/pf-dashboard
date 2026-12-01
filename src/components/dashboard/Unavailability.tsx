@@ -9,6 +9,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { WEEKDAY_LABELS, activeRuleForDay, isWithinEmployment, type ScheduleRule } from '@/lib/scheduleResolution';
 import { SHIFT_TONE, type ShiftTone } from './ScheduleBlocks';
+import type { BatchPersonRules } from '@/lib/batchGoals';
 
 export interface UnavailabilityEntry {
   id:         string;
@@ -87,6 +88,25 @@ export function availableOn(list: UnavailabilityEntry[] | undefined, personId: s
   const es = entriesOn(list, personId, iso);
   if (es.some(e => e.kind === 'unavailable' && e.allDay)) return false;
   return standardHours > 0 || es.some(e => e.kind === 'preferred');
+}
+
+// Rules a batch goal checks per dated person-day (see lib/batchGoals): the
+// employment window, Time Off, paid holidays and availability, all read from
+// the same roster fields the grids use.
+export interface BatchRosterLike { standardWeeklyHours?: number[]; startDate?: string; endDate?: string; scheduleRules?: ScheduleRule[]; daysOff?: string[]; hoursOff?: Record<string, number> }
+export function batchRules({ roster, ratio, unavailability, holidays }: {
+  roster:         (id: string) => BatchRosterLike | undefined;
+  ratio:          (id: string) => number | undefined;
+  unavailability: UnavailabilityEntry[] | undefined;
+  holidays:       string[];
+}): BatchPersonRules {
+  return {
+    ratio,
+    employed:  t => isWithinEmployment(t.di, { weekIso: t.weekIso, startDate: roster(t.id)?.startDate, endDate: roster(t.id)?.endDate }),
+    dayOff:    t => !!roster(t.id)?.daysOff?.includes(t.iso),
+    holiday:   t => holidays.includes(t.iso),
+    available: t => availableOn(unavailability, t.id, t.iso, standardHoursOn(roster(t.id), t.weekIso, t.di)),
+  };
 }
 
 export function isUnavailableAllDay(list: UnavailabilityEntry[] | undefined, personId: string, iso: string) {
