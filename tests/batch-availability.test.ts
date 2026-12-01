@@ -62,3 +62,38 @@ test('rules list shows start date, newest-first entries and what was overridden'
   assert.match(lines[2].text, /^Available 9am–2pm · every Mon, Thu/);
   assert.equal(lines[2].note, 'overridden on Thu by a newer rule');
 });
+
+// ── Fixed schedule decides availability when it's filled in ────────────────
+import { dayAvailability } from '../src/lib/availability.ts';
+
+const fixed = { standardWeeklyHours: [0, 5, 5, 0, 5, 0, 0] };   // Tue, Wed, Fri
+const weekIso = '2026-11-30';                                  // Mon
+const DAYS = ['2026-11-30', '2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05', '2026-12-06'];
+const day = (list: UnavailabilityEntry[], di: number, r: typeof fixed | undefined = fixed) =>
+  dayAvailability({ list, roster: r, personId: 'p', personName: 'P', iso: DAYS[di], weekIso, di });
+const isAvail = (es: UnavailabilityEntry[]) => !es.some(e => e.kind === 'unavailable' && e.allDay) && es.some(e => e.kind === 'preferred');
+const weeklyMonFri: UnavailabilityEntry = { id: 'w', personId: 'p', personName: 'P', kind: 'preferred', date: '2026-10-28', repeat: 'weekly', weekdays: [0, 1, 2, 3, 4], allDay: false, start: '08:00', end: '16:00', createdAt: '2026-10-28T00:00:00Z' };
+
+test('fixed schedule: days with hours are available, days without are unavailable', () => {
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 6].map(di => isAvail(day([], di))), [false, true, true, false, true, false, false]);
+  assert.ok(day([], 0).some(e => e.fromFixed));
+});
+
+test('fixed schedule beats an old weekly "available" rule on its days off, but keeps its time of day', () => {
+  assert.deepEqual([0, 1, 2, 3, 4].map(di => isAvail(day([weeklyMonFri], di))), [false, true, true, false, true]);
+  const tue = day([weeklyMonFri], 1).filter(e => e.kind === 'preferred');
+  assert.equal(tue.length, 1);
+  assert.equal(tue[0].start, '08:00');
+});
+
+test('fixed schedule: one-off dates still count both ways', () => {
+  const offTue: UnavailabilityEntry = { id: 'u', personId: 'p', personName: 'P', kind: 'unavailable', date: DAYS[1], repeat: 'none', allDay: true, createdAt: '2026-11-20T00:00:00Z' };
+  const inMon: UnavailabilityEntry = { id: 'a', personId: 'p', personName: 'P', kind: 'preferred', date: DAYS[0], repeat: 'none', allDay: true, createdAt: '2026-11-20T00:00:00Z' };
+  assert.equal(isAvail(day([offTue], 1)), false);
+  assert.equal(isAvail(day([inMon], 0)), true);
+});
+
+test('no fixed schedule (all zeros): saved availability decides, as before', () => {
+  const empty = { standardWeeklyHours: [0, 0, 0, 0, 0, 0, 0] };
+  assert.deepEqual([0, 3, 5].map(di => isAvail(day([weeklyMonFri], di, empty))), [true, true, false]);
+});
