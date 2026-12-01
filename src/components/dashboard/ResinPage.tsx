@@ -5,19 +5,19 @@ import { useScheduleSettings, usePaidHolidays } from './useScheduleSettings';
 import { getMondayDate, isoMonday, getWeekLabel } from '@/lib/weekDates';
 import { projectResinCohorts } from '@/lib/resinCohortProjection';
 import { InputModeToggle, round2, type InputMode } from './InputModeToggle';
-import { planBatch, applyWrites, type BatchOptions } from '@/lib/batchGoals';
+import { applyWrites, type BatchWrite } from '@/lib/batchGoals';
 import { resolveDayHours, resolveWeekHours, isDayOff, applyTimeOff, hoursOffOn, resolveWeekPayHours, baseDailyArray, isWithinEmployment, WEEKDAY_LABELS, type DailyHoursMap, type ScheduleRule } from '@/lib/scheduleResolution';
 import { HistoricalsSection } from './HistoricalsSection';
 import { EmployeeAutocomplete, type RipplingEmployee } from './EmployeeAutocomplete';
 import { EmploymentDatesEditor } from './EmploymentDatesEditor';
 import { type TimeOffPatch } from './TimeOffCalendar';
 import { AddTimeOffButton } from './AddTimeOff';
-import { batchRules, AddUnavailabilityButton, AvailabilityChips, ScheduledTimeBox, entriesOn, withStandardPreferred, withDefaultUnavailable, useShowAvailability, standardHoursOn, type UnavailabilityEntry } from './Unavailability';
+import { AddUnavailabilityButton, AvailabilityChips, ScheduledTimeBox, entriesOn, withStandardPreferred, withDefaultUnavailable, useShowAvailability, standardHoursOn, type UnavailabilityEntry } from './Unavailability';
 import { GridViewMenu, useGridView, HIDE_WEEKEND } from './GridView';
 import { MemberTierBadges } from './MemberTierBadge';
 import { isNonProductionStaff } from '@/lib/nonProductionStaff';
 import { WeekCell, WeekHead } from './WeekCell';
-import { PersonCell, DayHead, InlineNumber, ShiftBlock, OffBlock, ArchiveButton, ArchivedMembers, useDraggableOrder, useRowDrag, HoursGoalLines, useCellSelection, SelectOverlay, BatchGoalButton, BatchGoalBar, type SelectedCell } from './ScheduleBlocks';
+import { PersonCell, DayHead, InlineNumber, ShiftBlock, OffBlock, ArchiveButton, ArchivedMembers, useDraggableOrder, useRowDrag, HoursGoalLines, useCellSelection, SelectOverlay, BatchGoalButton, BatchGoalBar, type SelectedCell, type BatchContext } from './ScheduleBlocks';
 import { HelpTip } from './HelpTip';
 import { useProductionAssignmentCounts } from '@/hooks/useProductionAssignmentCounts';
 import { ProductionActual, ProductionActualsStatus, sumActuals } from './ProductionActual';
@@ -509,13 +509,13 @@ export default function ResinPage({ resinQueue, canEdit = true, canViewCPO = tru
     setResinDailyHours(next);
   }
   function setDH(memberId: string, weekIdx: number, di: number, val: number) { setDHMany(weekIdx, [{ id: memberId, di, val }]); }
-  function applyResinBatch(cells: SelectedCell[], v: { goal: number } | { hours: number }, opts: BatchOptions) {
-    const { writes, result } = planBatch(cells, v, opts, batchRules({
-      roster: id => roster.find(x => x.id === id), ratio: id => roster.find(x => x.id === id)?.ratio,
-      unavailability, holidays: paidHolidays,
-    }));
-    if (writes.length) setResinDailyHours(applyWrites(resinDailyHours, writes, (m, key, w) => baseDailyArray(m, key, hours[w.weekIso]?.[w.id], isoMonday(0))));
-    return result;
+  const resinBatchCtx: BatchContext = {
+    name: id => roster.find(x => x.id === id)?.name ?? id,
+    roster: id => roster.find(x => x.id === id), ratio: id => roster.find(x => x.id === id)?.ratio,
+    unavailability, holidays: paidHolidays,
+  };
+  function writeResinBatch(writes: BatchWrite[]) {
+    setResinDailyHours(applyWrites(resinDailyHours, writes, (m, key, w) => baseDailyArray(m, key, hours[w.weekIso]?.[w.id], isoMonday(0))));
   }
 
   // Priority: an explicit override for this exact day, then this day's slot
@@ -842,7 +842,7 @@ export default function ResinPage({ resinQueue, canEdit = true, canViewCPO = tru
                 className="px-2 py-1 text-xs border border-slate-200 rounded text-slate-600 hover:bg-slate-50 disabled:opacity-30">Next →</button>
             </div>
           </div>
-          <BatchGoalBar selection={resinSel} unit="units" weekIso={isoMonday(thisWeekOffset)} onApply={applyResinBatch} />
+          <BatchGoalBar selection={resinSel} unit="units" weekIso={isoMonday(thisWeekOffset)} ctx={resinBatchCtx} onWrite={writeResinBatch} />
           <div className="overflow-x-auto">
             <table className={`min-w-full text-xs ${view.weekend ? '' : HIDE_WEEKEND}`}>
               <thead>

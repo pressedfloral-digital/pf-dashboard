@@ -5,7 +5,8 @@
 // pill on today, and coloured day blocks that turn into an input on click.
 
 import { useRef, useState, type ReactNode } from 'react';
-import { addIsoDays, rangeDays, describeSkips, MAX_BATCH_DAYS, type BatchOptions, type BatchResult } from '@/lib/batchGoals';
+import { addIsoDays, rangeDays, describeSkips, planBatch, weekdayIdx, MAX_BATCH_DAYS, type BatchWrite } from '@/lib/batchGoals';
+import { batchRules, describePersonRules, type BatchRosterLike, type RuleLine, type UnavailabilityEntry } from '@/lib/availability';
 
 export type ShiftTone = 'design' | 'preservation' | 'fulfillment' | 'resin' | 'bloomstock';
 
@@ -316,18 +317,35 @@ export function BatchGoalButton({ selection, disabled }: { selection: CellSelect
   );
 }
 
-// Bar shown under the grid header while selecting. `onApply` gets the
-// selected cells, either a goal (output units) or hours, and the date range
-// to repeat them over (defaults to the week on screen). It returns how many
-// days were set and why any were skipped (unavailable, time off, …).
+// Bar shown under the grid header while selecting. It repeats the selected
+// people × weekdays over a date range (default: the week on screen), checks
+// each day against the person's rules (see lib/batchGoals) and hands the
+// resulting writes to `onWrite`. While anything is selected it lists the
+// rules that apply and previews how many days will be set or skipped.
 const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 const fmtShort = (iso: string) => { const [, m, d] = iso.split('-').map(Number); return `${MONTHS[m - 1]} ${d}`; };
 
-export function BatchGoalBar({ selection, unit, weekIso, onApply }: {
+export interface BatchContext {
+  name:           (id: string) => string;
+  roster:         (id: string) => BatchRosterLike | undefined;
+  ratio:          (id: string) => number | undefined;
+  unavailability: UnavailabilityEntry[] | undefined;
+  holidays:       string[];
+}
+
+const RULE_TONE: Record<RuleLine['tone'], string> = {
+  available:   'bg-teal-500',
+  unavailable: 'bg-red-500',
+  off:         'bg-amber-500',
+  info:        'bg-slate-400',
+};
+
+export function BatchGoalBar({ selection, unit, weekIso, ctx, onWrite }: {
   selection: CellSelection;
   unit:      string;
   weekIso:   string;   // Monday of the week on screen — the default range
-  onApply:   (cells: SelectedCell[], value: { goal: number } | { hours: number }, opts: BatchOptions) => BatchResult;
+  ctx:       BatchContext;
+  onWrite:   (writes: BatchWrite[]) => void;
 }) {
   const weekEnd = addIsoDays(weekIso, 6);
   const [mode, setMode] = useState<'goal' | 'hours'>('goal');
@@ -338,19 +356,45 @@ export function BatchGoalBar({ selection, unit, weekIso, onApply }: {
   const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null);
   const [lastWeek, setLastWeek] = useState(weekIso);
   if (lastWeek !== weekIso) { setLastWeek(weekIso); setStart(weekIso); setEnd(weekEnd); }
+  // Leaving batch mode resets everything, so a long range or "don't skip
+  // unavailable" from last time can't be applied by accident.
+  const [wasActive, setWasActive] = useState(selection.active);
+  if (wasActive !== selection.active) {
+    setWasActive(selection.active);
+    if (!selection.active) { setMode('goal'); setVal(''); setStart(weekIso); setEnd(weekEnd); setRespectAvailability(true); setMsg(null); }
+  }
   if (!selection.active) return null;
   const n = selection.count;
+  const cells = selection.cells();
   const days = rangeDays(start, end);
   const rangeError = days === 0 ? 'End date is before start date' : days > MAX_BATCH_DAYS ? 'Pick a range of a year or less' : null;
   const isThisWeek = start === weekIso && end === weekEnd;
+  const rules = batchRules(ctx);
+  const opts = { start, end, respectAvailability };
+  const num = parseFloat(val);
+  // Preview uses the typed value, or 1 so the day count shows before typing.
+  const previewValue = mode === 'goal' ? { goal: num >= 0 ? num : 1 } : { hours: num >= 0 ? num : 1 };
+  const preview = n > 0 && !rangeError ? planBatch(cells, previewValue, opts, rules).result : null;
+
+  // Selected weekdays per person, for the rules list
+  const byPerson = new Map<string, number[]>();
+  for (const c of cells) byPerson.set(c.id, [...(byPerson.get(c.id) ?? []), c.di]);
+  const people = [...byPerson.entries()].map(([id, weekdays]) => ({
+    id, name: ctx.name(id),
+    lines: rangeError ? [] : describePersonRules({ id, roster: ctx.roster(id), unavailability: ctx.unavailability, start, end, weekdays }),
+  }));
+  const selectedWeekdays = new Set(cells.map(c => c.di));
+  const holidaysInRange = rangeError ? [] : ctx.holidays.filter(h => h >= start && h <= end && selectedWeekdays.has(weekdayIdx(h))).sort();
+  const MAX_PEOPLE = 6;
+
   const apply = () => {
-    const v = parseFloat(val);
-    if (!(v >= 0) || n === 0 || rangeError) return;
-    const { applied, skipped } = onApply(selection.cells(), mode === 'goal' ? { goal: v } : { hours: v }, { start, end, respectAvailability });
-    const skips = describeSkips(skipped);
+    if (!(num >= 0) || n === 0 || rangeError) return;
+    const { writes, result } = planBatch(cells, mode === 'goal' ? { goal: num } : { hours: num }, opts, rules);
+    if (writes.length) onWrite(writes);
+    const skips = describeSkips(result.skipped);
     setMsg({
-      ok: applied > 0,
-      text: `Set ${applied} day${applied === 1 ? '' : 's'} to ${v} ${mode === 'goal' ? unit : 'h'}${isThisWeek ? '' : ` · ${fmtShort(start)} – ${fmtShort(end)}`}${skips ? ` · ${skips}` : ''}`,
+      ok: result.applied > 0,
+      text: `Set ${result.applied} day${result.applied === 1 ? '' : 's'} to ${num} ${mode === 'goal' ? unit : 'h'}${isThisWeek ? '' : ` · ${fmtShort(start)} – ${fmtShort(end)}`}${skips ? ` · ${skips}` : ''}`,
     });
     selection.clear();
   };
@@ -396,6 +440,39 @@ export function BatchGoalBar({ selection, unit, weekIso, onApply }: {
       )}
       {rangeError && <div className="w-full text-[11px] font-medium text-red-600">{rangeError}</div>}
       {msg && <div className={`w-full text-[11px] font-medium ${msg.ok ? 'text-emerald-700' : 'text-amber-700'}`}>{msg.text}</div>}
+      {preview && (
+        <div className="w-full rounded-lg border border-indigo-100 bg-white px-3 py-2" aria-label="Batch rules">
+          <div className="mb-1 flex flex-wrap items-baseline gap-x-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Rules for this selection</span>
+            <span className="text-[11px] text-slate-600">
+              Will set <strong>{preview.applied}</strong> day{preview.applied === 1 ? '' : 's'}
+              {describeSkips(preview.skipped) && <> · {describeSkips(preview.skipped)}</>}
+            </span>
+            <span className="text-[10px] text-slate-400">Newest availability rule wins when two conflict</span>
+          </div>
+          <div className="grid gap-x-6 gap-y-1.5 sm:grid-cols-2">
+            {people.slice(0, MAX_PEOPLE).map(p => (
+              <div key={p.id} className="min-w-0">
+                <div className="text-[11px] font-semibold text-slate-800">{p.name}</div>
+                {p.lines.length === 0
+                  ? <div className="text-[11px] text-slate-400">No standard schedule or availability entered — counts as unavailable</div>
+                  : p.lines.map((l, i) => (
+                    <div key={i} className={`flex items-start gap-1.5 text-[11px] leading-snug ${l.note === 'overridden by a newer rule' ? 'text-slate-400 line-through decoration-slate-300' : 'text-slate-700'}`}>
+                      <span className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${RULE_TONE[l.tone]}`} />
+                      <span>{l.text}{l.note && <span className="ml-1 text-slate-400 no-underline">({l.note})</span>}</span>
+                    </div>
+                  ))}
+              </div>
+            ))}
+          </div>
+          {people.length > MAX_PEOPLE && <div className="mt-1 text-[11px] text-slate-400">+{people.length - MAX_PEOPLE} more people selected</div>}
+          {holidaysInRange.length > 0 && (
+            <div className="mt-1 flex items-center gap-1.5 text-[11px] text-slate-700">
+              <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />Paid holiday{holidaysInRange.length > 1 ? 's' : ''}: {holidaysInRange.map(fmtShort).join(', ')} (skipped)
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
