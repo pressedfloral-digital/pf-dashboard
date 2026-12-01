@@ -7,111 +7,14 @@
 // the cell shows a conflict.
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { WEEKDAY_LABELS, activeRuleForDay, isWithinEmployment, type ScheduleRule } from '@/lib/scheduleResolution';
+import { WEEKDAY_LABELS } from '@/lib/scheduleResolution';
 import { SHIFT_TONE, type ShiftTone } from './ScheduleBlocks';
-import type { BatchPersonRules } from '@/lib/batchGoals';
 
-export interface UnavailabilityEntry {
-  id:         string;
-  personId:   string;
-  personName: string;
-  kind:       'unavailable' | 'preferred';   // 'preferred' is shown as Available
-  date:       string;                // ISO; first occurrence when repeating
-  repeat:     'none' | 'weekly';
-  weekdays?:  number[];              // weekly only: 0=Mon … 6=Sun; unset = weekday of `date`
-  until?:     string;                // inclusive last date for weekly; blank = no end
-  skip?:      string[];              // weekly dates removed individually
-  allDay:     boolean;
-  start?:     string;                // 'HH:MM' when !allDay
-  end?:       string;
-  note?:      string;
-  createdAt:  string;
-  fromStandard?: boolean;            // derived from the roster's standard schedule, never saved
-  fromDefault?:  boolean;            // derived "unavailable" for a day with no available time, never saved
-}
-
-export interface AvailabilityPerson { id: string; name: string; group?: string }
-
-// 0=Mon … 6=Sun, matching WEEKDAY_LABELS and the roster rules
-function weekdayOf(iso: string) {
-  const [y, m, d] = iso.split('-').map(Number);
-  return (new Date(y, m - 1, d).getDay() + 6) % 7;
-}
-
-export function weekdaysOf(e: UnavailabilityEntry): number[] {
-  return e.weekdays?.length ? e.weekdays : [weekdayOf(e.date)];
-}
-
-export function entriesOn(list: UnavailabilityEntry[] | undefined, personId: string, iso: string): UnavailabilityEntry[] {
-  if (!list?.length) return [];
-  return list.filter(e => {
-    if (e.personId !== personId) return false;
-    if (e.repeat === 'none') return e.date === iso;
-    if (iso < e.date || (e.until && iso > e.until) || e.skip?.includes(iso)) return false;
-    return weekdaysOf(e).includes(weekdayOf(iso));
-  });
-}
-
-// The roster's standard schedule counts as the preferred schedule: a day with
-// standard hours and no hand-entered preference becomes "prefers 9am + those hours".
-export function withStandardPreferred(entries: UnavailabilityEntry[], personId: string, personName: string, iso: string, standardHours: number): UnavailabilityEntry[] {
-  if (!(standardHours > 0) || entries.some(e => e.kind === 'preferred')) return entries;
-  const hhmm = (min: number) => `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
-  const start = 9 * 60;
-  return [...entries, {
-    id: `std-${personId}-${iso}`, personId, personName, kind: 'preferred', date: iso, repeat: 'none',
-    allDay: false, start: hhmm(start), end: hhmm(start + Math.round(standardHours * 4) * 15), createdAt: '', fromStandard: true,
-  }];
-}
-
-// A day with no available time (none entered, no standard-schedule hours) is
-// unavailable. Derived only — it never moves a shift (see fitShift).
-export function withDefaultUnavailable(entries: UnavailabilityEntry[], personId: string, personName: string, iso: string): UnavailabilityEntry[] {
-  if (entries.some(e => e.kind === 'preferred' || (e.kind === 'unavailable' && e.allDay))) return entries;
-  return [...entries, {
-    id: `none-${personId}-${iso}`, personId, personName, kind: 'unavailable', date: iso, repeat: 'none',
-    allDay: true, createdAt: '', fromDefault: true,
-  }];
-}
-
-// Standard-schedule hours for one day (schedule rule first, then the plain
-// template), 0 outside the employment window — the basis for preferred hours.
-export function standardHoursOn(r: { standardWeeklyHours?: number[]; startDate?: string; endDate?: string; scheduleRules?: ScheduleRule[]; daysOff?: string[]; hoursOff?: Record<string, number> } | undefined, weekIso: string, di: number): number {
-  const employment = { weekIso, startDate: r?.startDate, endDate: r?.endDate, rules: r?.scheduleRules, daysOff: r?.daysOff, hoursOff: r?.hoursOff };
-  if (!isWithinEmployment(di, employment)) return 0;
-  return activeRuleForDay(di, employment)?.hours[di] ?? r?.standardWeeklyHours?.[di] ?? 0;
-}
-
-// Available that day: has available time (entered, or standard-schedule
-// hours) and isn't marked unavailable all day.
-export function availableOn(list: UnavailabilityEntry[] | undefined, personId: string, iso: string, standardHours: number) {
-  const es = entriesOn(list, personId, iso);
-  if (es.some(e => e.kind === 'unavailable' && e.allDay)) return false;
-  return standardHours > 0 || es.some(e => e.kind === 'preferred');
-}
-
-// Rules a batch goal checks per dated person-day (see lib/batchGoals): the
-// employment window, Time Off, paid holidays and availability, all read from
-// the same roster fields the grids use.
-export interface BatchRosterLike { standardWeeklyHours?: number[]; startDate?: string; endDate?: string; scheduleRules?: ScheduleRule[]; daysOff?: string[]; hoursOff?: Record<string, number> }
-export function batchRules({ roster, ratio, unavailability, holidays }: {
-  roster:         (id: string) => BatchRosterLike | undefined;
-  ratio:          (id: string) => number | undefined;
-  unavailability: UnavailabilityEntry[] | undefined;
-  holidays:       string[];
-}): BatchPersonRules {
-  return {
-    ratio,
-    employed:  t => isWithinEmployment(t.di, { weekIso: t.weekIso, startDate: roster(t.id)?.startDate, endDate: roster(t.id)?.endDate }),
-    dayOff:    t => !!roster(t.id)?.daysOff?.includes(t.iso),
-    holiday:   t => holidays.includes(t.iso),
-    available: t => availableOn(unavailability, t.id, t.iso, standardHoursOn(roster(t.id), t.weekIso, t.di)),
-  };
-}
-
-export function isUnavailableAllDay(list: UnavailabilityEntry[] | undefined, personId: string, iso: string) {
-  return entriesOn(list, personId, iso).some(e => e.kind === 'unavailable' && e.allDay);
-}
+export {
+  weekdaysOf, entriesOn, withStandardPreferred, withDefaultUnavailable, standardHoursOn, availableOn, batchRules, isUnavailableAllDay,
+  type UnavailabilityEntry, type AvailabilityPerson, type BatchRosterLike,
+} from '@/lib/availability';
+import { weekdaysOf, type UnavailabilityEntry, type AvailabilityPerson } from '@/lib/availability';
 
 function fmtTime(t?: string) {
   if (!t) return '';
