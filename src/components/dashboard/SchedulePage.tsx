@@ -13,7 +13,7 @@ import { DeptKpiBars } from './DeptKpiBars';
 import { useKpiMetrics } from '@/hooks/useKpiMetrics';
 import { useScheduleSettings, usePaidHolidays } from './useScheduleSettings';
 import { getMondayDate, isoMonday, isoMondayFromDate, getWeekLabel, getMonthKey, getISOWeekNumber } from '@/lib/weekDates';
-import { InputModeToggle, round2, type InputMode } from './InputModeToggle';
+import { InputModeToggle, round2, hoursFromOutput, type InputMode } from './InputModeToggle';
 import { applyWrites, type BatchWrite } from '@/lib/batchGoals';
 import { distributeHours, resolveDayHours, resolveWeekHours, resolveWeekHoursBoth, isWithinEmployment, applyTimeOff, hoursOffOn, baseDailyArray, WEEKDAY_LABELS, type DailyHoursMap, type ScheduleRule } from '@/lib/scheduleResolution';
 import { BloomUpdateModal, BloomHistoryModal, type BloomUpdateRow } from './BloomUpdateModal';
@@ -21,7 +21,7 @@ import { EmploymentDatesEditor } from './EmploymentDatesEditor';
 import { TimeOffCalendar, toTimeOffMember, type TimeOffPatch } from './TimeOffCalendar';
 import { AddTimeOffButton } from './AddTimeOff';
 import { MemberTierBadges, useIsFlexing } from './MemberTierBadge';
-import { AddUnavailabilityButton, AvailabilityChips, ScheduledTimeBox, entriesOn, isUnavailableAllDay, withStandardPreferred, withDefaultUnavailable, useShowAvailability, standardHoursOn, availableOn, type UnavailabilityEntry } from './Unavailability';
+import { AddUnavailabilityButton, AvailabilityChips, ScheduledTimeBox, isUnavailableAllDay, useShowAvailability, standardHoursOn, dayAvailability, type UnavailabilityEntry } from './Unavailability';
 import { GridViewMenu, useGridView, HIDE_WEEKEND } from './GridView';
 import { ArchiveButton, ArchivedMembers, PersonCell, DayHead, InlineNumber, ShiftBlock, OffBlock, SHIFT_TONE, SHIFT_LABEL, useDraggableOrder, useRowDrag, type ShiftTone, HoursGoalLines, useCellSelection, SelectOverlay, BatchGoalButton, BatchGoalBar, type SelectedCell, type BatchContext } from './ScheduleBlocks';
 import { useVisibleManagerCPO } from '@/hooks/useVisibleManagerCPO';
@@ -412,6 +412,92 @@ function simulateDesignTurnaroundsUnclamped(startQueue: number, graduatingByWeek
   });
 }
 
+// ─── StandardScheduleRows ──────────────────────────────────────────────────────
+// A roster member's fixed weekly schedule (and, for managers, their total
+// schedule), typed in hours or in frames. Always stored as hours: frames are
+// converted through the person's ratio (hours per frame).
+function StandardScheduleRows({ id, ratio, isManager, template, totalTemplate, mode, onTemplateChange, onTotalTemplateChange, onResetToTemplate, indentClass = 'pl-1' }: {
+  id: string;
+  ratio: number;
+  isManager?: boolean;
+  template?: number[];
+  totalTemplate?: number[];
+  mode: InputMode;
+  onTemplateChange: (id: string, dayIdx: number, value: number) => void;
+  onTotalTemplateChange?: (id: string, dayIdx: number, value: number) => void;
+  onResetToTemplate?: (id: string) => void;
+  indentClass?: string;
+}) {
+  const inFrames = mode === 'output';
+  const unit = inFrames ? 'frames' : 'hours';
+  const row = (values: number[] | undefined, onSet: (dayIdx: number, value: number) => void, inputClass: string, titleFor: (label: string) => string) =>
+    WEEKDAY_LABELS.map((label, di) => {
+      const h = values?.[di] || 0;
+      const shown = inFrames ? (ratio > 0 && h > 0 ? round2(h / ratio) : 0) : h;
+      return (
+        <label key={di} className="flex flex-col items-center gap-0.5">
+          <span className="text-[9px] text-slate-300">{label[0]}</span>
+          <input type="number" min="0" step={inFrames ? '0.1' : '0.5'} placeholder="0"
+            value={shown || ''}
+            disabled={inFrames && !(ratio > 0)}
+            onChange={e => {
+              const raw = parseFloat(e.target.value) || 0;
+              onSet(di, inFrames ? hoursFromOutput(raw, ratio) : raw);
+            }}
+            title={titleFor(label)}
+            className={inputClass} />
+        </label>
+      );
+    });
+  return (
+    <>
+      <div className={`flex items-center gap-1.5 flex-wrap ${indentClass}`}>
+        <span className="text-[10px] text-slate-400 w-32 shrink-0">
+          Fixed schedule ({unit}){!template && <span className="text-amber-500"> — not set</span>}
+        </span>
+        {row(template, (di, v) => onTemplateChange(id, di, v),
+          'w-10 border border-slate-200 rounded px-1 py-0.5 text-center text-[11px] text-slate-600 bg-white focus:outline-none focus:ring-1 focus:ring-indigo-300 disabled:bg-slate-50',
+          label => `${label} fixed ${unit}`)}
+        {template && (
+          <span className="text-[10px] text-slate-400 ml-1">
+            {inFrames
+              ? `${round2(template.reduce((s, h) => s + h, 0))} hrs/wk`
+              : ratio > 0 ? `${round2(template.reduce((s, h) => s + h, 0) / ratio)} frames/wk` : ''}
+          </span>
+        )}
+        {onResetToTemplate && (
+          <button type="button" onClick={() => onResetToTemplate(id)}
+            title="Clear scheduled hours from this week forward and go back to following this fixed schedule"
+            className="text-[10px] text-slate-400 hover:text-indigo-600 whitespace-nowrap ml-1">
+            ↺ Reset to fixed schedule
+          </button>
+        )}
+        {inFrames && !(ratio > 0) && <span className="text-[10px] text-amber-500 ml-1">set a ratio to enter frames</span>}
+      </div>
+      {isManager && onTotalTemplateChange && (
+        <div className={`flex items-center gap-1.5 flex-wrap ${indentClass}`}>
+          <span className="text-[10px] text-violet-500 w-32 shrink-0">
+            Total schedule ({unit}){!totalTemplate && <span className="text-amber-500"> — not set</span>}
+          </span>
+          {row(totalTemplate, (di, v) => onTotalTemplateChange(id, di, v),
+            'w-10 border border-violet-200 rounded px-1 py-0.5 text-center text-[11px] text-violet-600 bg-violet-50 focus:outline-none focus:ring-1 focus:ring-violet-300 disabled:opacity-60',
+            label => `${label} total ${unit} (production + managerial)`)}
+          <span className="text-[10px] text-slate-400 ml-1">used when no weekly total is entered</span>
+        </div>
+      )}
+    </>
+  );
+}
+
+function ScheduleUnitToggle({ mode, onChange }: { mode: InputMode; onChange: (m: InputMode) => void }) {
+  return (
+    <div className="flex items-center gap-2 shrink-0">
+      <span className="text-[10px] text-slate-400">Fixed schedule in:</span>
+      <InputModeToggle mode={mode} onChange={onChange} unitLabel="Frames" />
+    </div>
+  );
+}
+
 // ─── RosterEditor ──────────────────────────────────────────────────────────────
 
 function RosterEditor({ designers, onChange, onAdd, onRemove, onReorder, location, standardWeeklyHoursById, onTemplateChange, onResetToTemplate, standardTotalWeeklyHoursById, onTotalTemplateChange, employmentById, onEmploymentChange, onRulesChange }: {
@@ -431,6 +517,7 @@ function RosterEditor({ designers, onChange, onAdd, onRemove, onReorder, locatio
   onRulesChange: (id: string, rules: ScheduleRule[]) => void;
 }) {
   const [refreshingId, setRefreshingId] = useState<string | null>(null);
+  const [scheduleInputMode, setScheduleInputMode] = useState<InputMode>('hours');
 
   async function refreshRatio(d: Designer) {
     setRefreshingId(d.id);
@@ -451,13 +538,14 @@ function RosterEditor({ designers, onChange, onAdd, onRemove, onReorder, locatio
   }
   return (
     <div>
-      <div className="flex items-center justify-between gap-2 mb-2">
-        <div className="grid grid-cols-[1fr_80px_90px_20px] gap-2 px-1 text-xs font-medium text-slate-400 flex-1">
+      <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
+        <div className="grid grid-cols-[1fr_80px_90px_20px] gap-2 px-1 text-xs font-medium text-slate-400 flex-1 min-w-[280px]">
           <span>Name</span>
           <span className="text-center">Role</span>
           <span className="text-center">Ratio</span>
           <span />
         </div>
+        <ScheduleUnitToggle mode={scheduleInputMode} onChange={setScheduleInputMode} />
       </div>
       <div className="space-y-3">
         {designers.map(d => {
@@ -494,6 +582,17 @@ function RosterEditor({ designers, onChange, onAdd, onRemove, onReorder, locatio
               </div>
               <ArchiveButton onClick={() => onRemove(d.id)} />
             </div>
+            <StandardScheduleRows
+              id={d.id}
+              ratio={Number(d.ratio) || 0}
+              isManager={(d as {isManager?:boolean}).isManager}
+              template={standardWeeklyHoursById[d.id]}
+              totalTemplate={standardTotalWeeklyHoursById?.[d.id]}
+              mode={scheduleInputMode}
+              onTemplateChange={onTemplateChange}
+              onTotalTemplateChange={onTotalTemplateChange}
+              onResetToTemplate={onResetToTemplate}
+            />
             <div className="flex items-center gap-1.5 pl-1">
               <span className="text-[10px] text-slate-400 w-32 shrink-0">Employment dates</span>
               <EmploymentDatesEditor
@@ -1434,10 +1533,14 @@ function PresRosterEditor({ team, presRoster, onUpdateRoster, onRemove, onReorde
 }) {
   const { dragOverId, handleDragStart, handleDragOver, handleDrop, handleDragEnd } =
     useDraggableOrder(team, onReorder);
+  const [scheduleInputMode, setScheduleInputMode] = useState<InputMode>('hours');
   return (
     <div>
-      <div className="grid grid-cols-[16px_1fr_80px_90px_20px] gap-2 mb-2 px-1 text-xs font-medium text-slate-400">
-        <span /><span>Name</span><span className="text-center">Role</span><span className="text-center">Ratio</span><span />
+      <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
+        <div className="grid grid-cols-[16px_1fr_80px_90px_20px] gap-2 px-1 text-xs font-medium text-slate-400 flex-1 min-w-[280px]">
+          <span /><span>Name</span><span className="text-center">Role</span><span className="text-center">Ratio</span><span />
+        </div>
+        <ScheduleUnitToggle mode={scheduleInputMode} onChange={setScheduleInputMode} />
       </div>
       <div className="space-y-2">
         {team.map((m) => {
@@ -1507,6 +1610,18 @@ function PresRosterEditor({ team, presRoster, onUpdateRoster, onRemove, onReorde
                 Exclude from CPO cost (flex from another dept)
               </label>
             </div>
+            <StandardScheduleRows
+              id={m.id}
+              ratio={m.ratio}
+              isManager={m.isManager}
+              template={presRoster[m.id]?.standardWeeklyHours}
+              totalTemplate={presRoster[m.id]?.standardTotalWeeklyHours}
+              mode={scheduleInputMode}
+              onTemplateChange={onTemplateChange}
+              onTotalTemplateChange={onTotalTemplateChange}
+              onResetToTemplate={onResetToTemplate}
+              indentClass="ml-6"
+            />
             <div className="ml-6 flex items-center gap-1.5">
               <span className="text-[10px] text-slate-400 w-32 shrink-0">Employment dates</span>
               <EmploymentDatesEditor
@@ -1543,10 +1658,14 @@ function FfRosterEditor({ team, ffRoster, onUpdateName, onUpdateRoster, onRemove
 }) {
   const { dragOverId, handleDragStart, handleDragOver, handleDrop, handleDragEnd } =
     useDraggableOrder(team, onReorder);
+  const [scheduleInputMode, setScheduleInputMode] = useState<InputMode>('hours');
   return (
     <div>
-      <div className="grid grid-cols-[16px_1fr_80px_90px_20px] gap-2 mb-2 px-1 text-xs font-medium text-slate-400">
-        <span /><span>Name</span><span className="text-center">Role</span><span className="text-center">Ratio</span><span />
+      <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
+        <div className="grid grid-cols-[16px_1fr_80px_90px_20px] gap-2 px-1 text-xs font-medium text-slate-400 flex-1 min-w-[280px]">
+          <span /><span>Name</span><span className="text-center">Role</span><span className="text-center">Ratio</span><span />
+        </div>
+        <ScheduleUnitToggle mode={scheduleInputMode} onChange={setScheduleInputMode} />
       </div>
       <div className="space-y-3">
         {team.map((m, mi) => {
@@ -1588,6 +1707,20 @@ function FfRosterEditor({ team, ffRoster, onUpdateName, onUpdateRoster, onRemove
                   className="text-slate-300 hover:text-indigo-500 transition-colors text-sm shrink-0">↻</button>
               </div>
               <ArchiveButton onClick={() => onRemove(m.id)} />
+            </div>
+            <div className="space-y-1.5 mt-1.5">
+              <StandardScheduleRows
+                id={m.id}
+                ratio={m.ratio}
+                isManager={m.isManager}
+                template={template}
+                totalTemplate={ffRoster[m.id]?.standardTotalWeeklyHours}
+                mode={scheduleInputMode}
+                onTemplateChange={onTemplateChange}
+                onTotalTemplateChange={onTotalTemplateChange}
+                onResetToTemplate={onResetToTemplate}
+                indentClass="pl-6"
+              />
             </div>
             <div className="flex items-center gap-1.5 pl-6 mt-1.5">
               <span className="text-[10px] text-slate-400 w-32 shrink-0">Employment dates</span>
@@ -2495,7 +2628,7 @@ function PreservationSection({ location, preservationQueue, countsLoading, teamA
                           const orders = m.ratio > 0 ? prodH / m.ratio : 0;
                           const cost = m.payType === 'salary' ? m.annualSalary / 260 : totalH * m.rate;
                           const hoursOff = hoursOffOn(di, { weekIso, hoursOff: presRoster[m.id]?.hoursOff });
-                          const dayEntries = withDefaultUnavailable(withStandardPreferred(entriesOn(unavailability, m.id, days[di].iso), m.id, m.name, days[di].iso, standardHoursOn(presRoster[m.id], weekIso, di)), m.id, m.name, days[di].iso);
+                          const dayEntries = dayAvailability({ list: unavailability, roster: presRoster[m.id], personId: m.id, personName: m.name, iso: days[di].iso, weekIso, di });
                           const avail = showAvail ? dayEntries : [];
                           const unav = avail.some(e => e.kind === 'unavailable');
                           const working = prodH > 0 || checkH > 0 || (hasMgrTotal(m) && totalH > 0);
@@ -3587,7 +3720,7 @@ function FulfillmentSection({ location, fulfillmentQueue, countsLoading, teamAct
                           const cost = ffDailyCost(m, dayIdx);
                           const holiday = isHolidayDay(dayIdx);
                           const hoursOff = ffRoster[m.id]?.hoursOff?.[days[dayIdx]?.iso ?? ''] ?? 0;
-                          const dayEntries = withDefaultUnavailable(withStandardPreferred(entriesOn(unavailability, m.id, days[dayIdx].iso), m.id, m.name, days[dayIdx].iso, standardHoursOn(ffRoster[m.id], isoMonday(ffThisWeekOffset), dayIdx)), m.id, m.name, days[dayIdx].iso);
+                          const dayEntries = dayAvailability({ list: unavailability, roster: ffRoster[m.id], personId: m.id, personName: m.name, iso: days[dayIdx].iso, weekIso: isoMonday(ffThisWeekOffset), di: dayIdx });
                           const avail = showAvail ? dayEntries : [];
                           const unav = avail.some(e => e.kind === 'unavailable');
                           const working = h > 0 || (!!m.isManager && totalH > 0);
@@ -4394,7 +4527,7 @@ function MasterScheduleSection({ location, masterAvailability, onAvailabilityCha
                             const dayAvail = isPres ? getDailyAvail(person, d.iso) : (di < 5 ? defaultH : 0);
                             const dayOver  = isPres && total > dayAvail && total > 0;
                             const homeRoster = person.homeDept === 'design' ? designRoster[person.id] : person.homeDept === 'preservation' ? presRoster[person.id] : person.homeDept === 'fulfillment' ? ffRoster[person.id] : person.homeDept === 'bloomstock' ? bloomMemberFor(person) : resinRoster.find(r => r.id === person.id);
-                            const dayEntries = withDefaultUnavailable(withStandardPreferred(entriesOn(unavailability, person.id, d.iso), person.id, person.name, d.iso, standardHoursOn(homeRoster, weekIso, di)), person.id, person.name, d.iso);
+                            const dayEntries = dayAvailability({ list: unavailability, roster: homeRoster, personId: person.id, personName: person.name, iso: d.iso, weekIso, di });
                             const avail    = showAvail ? dayEntries : [];
                             const unav     = avail.some(e => e.kind === 'unavailable');
                             const chips    = <AvailabilityChips entries={avail} iso={d.iso} scheduled={shifts.length > 0} list={unavailability} onChange={onUnavailabilityChange} hoverReveal />;
@@ -6193,7 +6326,7 @@ export function SchedulePage({
                               const cost = dDailyCost(d, dayIdx);
                               const holiday = isHolidayDay(dayIdx);
                               const hoursOff = settings.designRoster[d.id]?.hoursOff?.[days[dayIdx].iso] ?? 0;
-                              const dayEntries = withDefaultUnavailable(withStandardPreferred(entriesOn(settings.unavailability, d.id, days[dayIdx].iso), d.id, d.name, days[dayIdx].iso, standardHoursOn(settings.designRoster[d.id], isoMonday(designThisWeekOffset), dayIdx)), d.id, d.name, days[dayIdx].iso);
+                              const dayEntries = dayAvailability({ list: settings.unavailability, roster: settings.designRoster[d.id], personId: d.id, personName: d.name, iso: days[dayIdx].iso, weekIso: isoMonday(designThisWeekOffset), di: dayIdx });
                               const avail = showAvail ? dayEntries : [];
                               const unav = avail.some(e => e.kind === 'unavailable');
                               const working = h > 0 || (isMgr && totalH > 0);

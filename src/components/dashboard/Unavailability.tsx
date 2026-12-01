@@ -11,7 +11,7 @@ import { WEEKDAY_LABELS } from '@/lib/scheduleResolution';
 import { SHIFT_TONE, type ShiftTone } from './ScheduleBlocks';
 
 export {
-  weekdaysOf, entriesOn, withStandardPreferred, withDefaultUnavailable, standardHoursOn, availableOn, batchRules, isUnavailableAllDay,
+  weekdaysOf, entriesOn, withStandardPreferred, withDefaultUnavailable, standardHoursOn, availableOn, batchRules, isUnavailableAllDay, dayAvailability, fixedWeekHours,
   type UnavailabilityEntry, type AvailabilityPerson, type BatchRosterLike,
 } from '@/lib/availability';
 import { weekdaysOf, type UnavailabilityEntry, type AvailabilityPerson } from '@/lib/availability';
@@ -115,7 +115,7 @@ export function AvailabilityChips({ entries, iso, scheduled, onChange, list, hov
                 </>
               ) : (
                 <>
-                  {unav ? (e.fromDefault ? 'No available time' : unavailableSpan(e)) : `Available · ${entryTimeLabel(e)}`}
+                  {unav ? (e.fromFixed ? 'Off (fixed schedule)' : e.fromDefault ? 'No available time' : unavailableSpan(e)) : `Available · ${entryTimeLabel(e)}`}
                   {e.repeat === 'weekly' && <span className="ml-0.5 opacity-60" title="Repeats weekly">↻</span>}
                   {e.note && <span className="block truncate font-normal opacity-80">{e.note}</span>}
                 </>
@@ -126,8 +126,8 @@ export function AvailabilityChips({ entries, iso, scheduled, onChange, list, hov
                 <div className="font-semibold text-slate-800">{unav ? 'Unavailable' : 'Available'}</div>
                 <div>{unav ? unavailableSpan(e) : entryTimeLabel(e)}{e.repeat === 'weekly' ? ` · every ${weekdaysOf(e).map(d => WEEKDAY_LABELS[d]).join(', ')} from ${e.date}${e.until ? ` until ${e.until}` : ''}` : ''}</div>
                 {e.note && <div className="mt-0.5 italic text-slate-500">{e.note}</div>}
-                {e.fromStandard && <div className="mt-0.5 text-slate-500">From their standard schedule — change it on the roster.</div>}
-                {e.fromDefault && <div className="mt-0.5 text-slate-500">No available time set for this day — use + Add availability to add some.</div>}
+                {(e.fromStandard || e.fromFixed) && <div className="mt-0.5 text-slate-500">From their fixed schedule — change it on the roster.</div>}
+                {e.fromDefault && !e.fromFixed && <div className="mt-0.5 text-slate-500">No available time set for this day — use + Add availability to add some.</div>}
                 <div className="mt-2 flex flex-wrap gap-1">
                   {!e.fromStandard && !e.fromDefault && e.repeat === 'weekly' && (
                     <button type="button" onClick={() => { skipDay(e.id); setOpenId(null); }}

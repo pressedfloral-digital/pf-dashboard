@@ -22,6 +22,7 @@ export interface UnavailabilityEntry {
   createdAt:  string;
   fromStandard?: boolean;            // derived from the roster's standard schedule, never saved
   fromDefault?:  boolean;            // derived "unavailable" for a day with no available time, never saved
+  fromFixed?:    boolean;            // derived "unavailable" for a day off in the roster's fixed schedule, never saved
 }
 
 export interface AvailabilityPerson { id: string; name: string; group?: string }
@@ -103,6 +104,43 @@ export function availableOn(list: UnavailabilityEntry[] | undefined, personId: s
   return standardHours > 0 || es.some(e => e.kind === 'preferred');
 }
 
+// The roster's fixed (standard) schedule for one week, as resolved hours per
+// day (schedule rule first, then the template; 0 outside employment).
+export function fixedWeekHours(r: BatchRosterLike | undefined, weekIso: string): number[] {
+  return [0, 1, 2, 3, 4, 5, 6].map(di => standardHoursOn(r, weekIso, di));
+}
+
+// Availability for one person-day, with the fixed schedule in charge when
+// it's filled in (any day that week has hours):
+// - a day with fixed hours is Available (saved availability can still give
+//   the time of day, and date-specific "unavailable" still applies);
+// - a day with no fixed hours is Unavailable — repeating "available" rules
+//   are ignored there, but a one-off "available" for that date still counts.
+// With no fixed schedule, saved availability decides, as before.
+export function dayAvailability({ list, roster, personId, personName, iso, weekIso, di }: {
+  list:       UnavailabilityEntry[] | undefined;
+  roster:     BatchRosterLike | undefined;
+  personId:   string;
+  personName: string;
+  iso:        string;
+  weekIso:    string;
+  di:         number;
+}): UnavailabilityEntry[] {
+  const week = fixedWeekHours(roster, weekIso);
+  const hours = week[di] ?? 0;
+  const fixedSet = week.some(h => h > 0);
+  let raw = rawEntriesOn(list, personId, iso);
+  if (fixedSet && !(hours > 0)) raw = raw.filter(e => !(e.kind === 'preferred' && e.repeat === 'weekly'));
+  const es = withStandardPreferred(resolveConflicts(raw), personId, personName, iso, hours);
+  if (fixedSet && !(hours > 0) && !es.some(e => e.kind === 'preferred' || (e.kind === 'unavailable' && e.allDay))) {
+    return [...es, {
+      id: `fixed-${personId}-${iso}`, personId, personName, kind: 'unavailable', date: iso, repeat: 'none',
+      allDay: true, createdAt: '', fromDefault: true, fromFixed: true,
+    }];
+  }
+  return withDefaultUnavailable(es, personId, personName, iso);
+}
+
 // Rules a batch goal checks per dated person-day (see lib/batchGoals): the
 // employment window, Time Off, paid holidays and availability, all read from
 // the same roster fields the grids use.
@@ -118,7 +156,10 @@ export function batchRules({ roster, ratio, unavailability, holidays }: {
     employed:  t => isWithinEmployment(t.di, { weekIso: t.weekIso, startDate: roster(t.id)?.startDate, endDate: roster(t.id)?.endDate }),
     dayOff:    t => !!roster(t.id)?.daysOff?.includes(t.iso),
     holiday:   t => holidays.includes(t.iso),
-    available: t => availableOn(unavailability, t.id, t.iso, standardHoursOn(roster(t.id), t.weekIso, t.di)),
+    available: t => {
+      const es = dayAvailability({ list: unavailability, roster: roster(t.id), personId: t.id, personName: '', iso: t.iso, weekIso: t.weekIso, di: t.di });
+      return !es.some(e => e.kind === 'unavailable' && e.allDay) && es.some(e => e.kind === 'preferred');
+    },
   };
 }
 
@@ -174,7 +215,7 @@ export function describePersonRules({ id, roster, unavailability, start, end, we
   if (roster?.endDate && roster.endDate < end) out.push({ tone: 'info', text: `Last day ${fmtDay(roster.endDate, year)}`, note: 'later days are skipped' });
 
   const std = (roster?.standardWeeklyHours ?? []).map((h, d) => ({ h: h ?? 0, d })).filter(x => x.h > 0 && wd.has(x.d));
-  if (std.length) out.push({ tone: 'available', text: `Standard schedule: ${std.map(x => `${DAY[x.d]} ${x.h}h`).join(', ')}`, note: 'counts as available' });
+  if (std.length) out.push({ tone: 'available', text: `Fixed schedule: ${std.map(x => `${DAY[x.d]} ${x.h}h`).join(', ')}`, note: 'sets which days are available' });
   for (const r of roster?.scheduleRules ?? []) {
     if (!r.enabled || (r.endDate && r.endDate < start) || (r.startDate && r.startDate > end)) continue;
     const days = r.hours.map((h, d) => ({ h, d })).filter(x => x.h != null && wd.has(x.d));

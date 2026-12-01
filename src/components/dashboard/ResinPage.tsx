@@ -12,7 +12,7 @@ import { EmployeeAutocomplete, type RipplingEmployee } from './EmployeeAutocompl
 import { EmploymentDatesEditor } from './EmploymentDatesEditor';
 import { type TimeOffPatch } from './TimeOffCalendar';
 import { AddTimeOffButton } from './AddTimeOff';
-import { AddUnavailabilityButton, AvailabilityChips, ScheduledTimeBox, entriesOn, withStandardPreferred, withDefaultUnavailable, useShowAvailability, standardHoursOn, type UnavailabilityEntry } from './Unavailability';
+import { AddUnavailabilityButton, AvailabilityChips, ScheduledTimeBox, useShowAvailability, dayAvailability, type UnavailabilityEntry } from './Unavailability';
 import { GridViewMenu, useGridView, HIDE_WEEKEND } from './GridView';
 import { MemberTierBadges } from './MemberTierBadge';
 import { isNonProductionStaff } from '@/lib/nonProductionStaff';
@@ -892,7 +892,7 @@ export default function ResinPage({ resinQueue, canEdit = true, canViewCPO = tru
                           return <td key={di} className="p-1 align-top"><OffBlock sub={isHoliday ? 'Holiday' : 'Time off'} /></td>;
                         }
                         const hoursOff = hoursOffOn(di, { weekIso, hoursOff: m.hoursOff });
-                        const dayEntries = withDefaultUnavailable(withStandardPreferred(entriesOn(unavailability, m.id, thisWeekIsos[di]), m.id, m.name, thisWeekIsos[di], standardHoursOn(m, weekIso, di)), m.id, m.name, thisWeekIsos[di]);
+                        const dayEntries = dayAvailability({ list: unavailability, roster: m, personId: m.id, personName: m.name, iso: thisWeekIsos[di], weekIso, di });
                         const avail = showAvail ? dayEntries : [];
                         const unav = avail.some(e => e.kind === 'unavailable');
                         const working = dayVal > 0 || (!!m.isManager && totalDayVal > 0);
