@@ -48,8 +48,8 @@ export const DASHBOARD_HELP = {
     source: 'Clerk sign-in accounts plus user profiles in Supabase.',
   },
   'tab.preview': {
-    what:   'An in-progress view, visible only to accounts on the preview allowlist.',
-    source: 'PREVIEW_VIEW_USER_IDS environment variable (Clerk user IDs).',
+    what:   'Status Ownership (in progress): each manager\'s statuses, how long projects have waited in each, and the projects in a status. Visible only to accounts on the preview allowlist.',
+    source: 'PF API weekly order reports (current status and last-updated date); managers from Team Access profiles. Access: PREVIEW_VIEW_USER_IDS (Clerk user IDs).',
   },
 
   // ── Department Dashboard ───────────────────────────────────────────────────
