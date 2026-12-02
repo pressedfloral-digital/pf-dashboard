@@ -13,7 +13,7 @@ import {
 // Click a status to list its projects, longest-waiting first.
 
 interface ManagerOption extends OwnershipScope { id: string; name: string; role: string }
-interface Payload { items: StatusItem[]; managers: ManagerOption[]; failedMonths: string[]; generatedAt: string }
+interface Payload { items: StatusItem[]; managers: ManagerOption[]; failedMonths: string[]; testOrdersHidden: number; generatedAt: string }
 
 const LOCATIONS = ['Utah', 'Georgia'] as const;
 const EVERYONE = '__all__';
@@ -149,6 +149,9 @@ export default function PreviewPage() {
                 {' '}Orders from {data.failedMonths.map(fmtMonth).join(', ')} didn&apos;t load, so projects from
                 {data.failedMonths.length === 1 ? ' that month' : ' those months'} are missing. Try Refresh.
               </span>
+            )}
+            {data.testOrdersHidden > 0 && (
+              <span> {data.testOrdersHidden} test-order project{data.testOrdersHidden === 1 ? ' is' : 's are'} hidden.</span>
             )}
             {noLocation > 0 && (
               <span> {noLocation} project{noLocation === 1 ? ' has' : 's have'} no location set and only appear under All locations.</span>

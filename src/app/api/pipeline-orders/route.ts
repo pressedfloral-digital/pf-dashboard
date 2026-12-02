@@ -90,6 +90,7 @@ export async function GET(req: NextRequest) {
     const lineKey = weeklyReportLineKeyer();
     const orders: { id: string; num: string; name: string; variant: string; orderDate: string; eventDate: string; staff: string; enteredAt: string; days: number; daysLabel: string; location: string }[] = [];
     const failedMonths: string[] = []; // 'YYYY-MM', newest first
+    let testOrdersHidden = 0; // order products screened out as test orders
     const started = Date.now();
     const today = new Date();
 
@@ -103,9 +104,9 @@ export async function GET(req: NextRequest) {
       if (!items) { failedMonths.push(month); continue; }
       items.forEach(item => {
         if (item.status !== status) return;
-        if (isTestOrderName(item.orderName)) return;
         // Allow blank-location orders through — we resolve them via staff_locations after Search
         if (location !== 'All' && item.location && item.location !== location) return;
+        if (isTestOrderName(item.orderName)) { testOrdersHidden++; return; }
         const num = String(item.orderNumber ?? item.shopifyOrderNumber ?? '');
         if (!num) return;
         const id = lineKey(num, item);
@@ -135,7 +136,7 @@ export async function GET(req: NextRequest) {
     }
 
     if (!orders.length) {
-      return NextResponse.json({ orders: [], total: 0, failedMonths });
+      return NextResponse.json({ orders: [], total: 0, failedMonths, testOrdersHidden });
     }
 
     // Sort by event date ascending (most urgent first)
@@ -190,7 +191,7 @@ export async function GET(req: NextRequest) {
       filteredOrders.forEach(o => { o.enteredAt = enteredMap[o.id] ?? ''; });
     }
 
-    return NextResponse.json({ orders: filteredOrders, total: filteredOrders.length, failedMonths });
+    return NextResponse.json({ orders: filteredOrders, total: filteredOrders.length, failedMonths, testOrdersHidden });
   } catch (e) {
     return NextResponse.json({ error: String(e) }, { status: 500 });
   }

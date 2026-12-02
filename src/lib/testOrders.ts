@@ -4,6 +4,9 @@
 // whole, ignoring case, punctuation and extra spaces, so a real customer who
 // only shares a first or last name is never hidden.
 //
+// 'Test' matches only an order whose whole name is "Test", not a customer
+// whose name merely contains it.
+//
 // Add a name here to screen it out of the project lists that use this check.
 const TEST_ORDER_NAMES = [
   'Emma Zag',
@@ -11,6 +14,8 @@ const TEST_ORDER_NAMES = [
   'Taylor Miller',
   'Andrew Tirpok',
   'Sarah Ferrill',
+  'Hailey Hill',
+  'Test',
 ];
 
 function normalizeName(name: string): string {

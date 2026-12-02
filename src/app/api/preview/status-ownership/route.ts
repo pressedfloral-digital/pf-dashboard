@@ -45,6 +45,7 @@ export async function GET() {
     const today = new Date();
     const lineKey = weeklyReportLineKeyer();
     const items: StatusItem[] = [];
+    let testOrdersHidden = 0; // order products screened out as test orders
     const failedMonths: string[] = []; // 'YYYY-MM', newest first
 
     for (let m = 0; m < MONTHS; m++) {
@@ -57,7 +58,7 @@ export async function GET() {
       if (!rows) { failedMonths.push(month); continue; }
       for (const r of rows) {
         if (!r.status || !OWNED_STATUSES.has(r.status)) continue;
-        if (isTestOrderName(r.orderName)) continue;
+        if (isTestOrderName(r.orderName)) { testOrdersHidden++; continue; }
         const num = String(r.orderNumber ?? r.shopifyOrderNumber ?? '');
         if (!num) continue;
         const key = lineKey(num, r);
@@ -91,7 +92,7 @@ export async function GET() {
       ...scopeForProfile({ role: p.role, location: p.location, department: p.department }),
     }));
 
-    return NextResponse.json({ items, managers, failedMonths, generatedAt: new Date().toISOString() });
+    return NextResponse.json({ items, managers, failedMonths, testOrdersHidden, generatedAt: new Date().toISOString() });
   } catch (e) {
     return NextResponse.json({ error: `Couldn't load statuses: ${errorMessage(e)}` }, { status: 500 });
   }
