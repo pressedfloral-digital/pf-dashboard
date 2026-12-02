@@ -76,6 +76,8 @@ export function PipelineSection({ pipeline, location, departmentFilter }: { pipe
   const [fetchError, setFetchError] = useState<string | null>(null);
   // Months of orders ('YYYY-MM') that didn't load for each status's drill-down
   const [failedMonths, setFailedMonths] = useState<Record<string, string[]>>({});
+  // Test orders screened out of each status's drill-down
+  const [testHidden, setTestHidden] = useState<Record<string, number>>({});
   const [exporting, setExporting] = useState(false);
   const [search, setSearch]         = useState('');
   const [sortCol, setSortCol]       = useState<SortCol>('eventDate');
@@ -92,6 +94,7 @@ export function PipelineSection({ pipeline, location, departmentFilter }: { pipe
     setExpanded(null);
     setOrders({});
     setFailedMonths({});
+    setTestHidden({});
   }, [location]);
 
   // Fetch Shopify hold count + orders whenever location changes
@@ -153,6 +156,7 @@ export function PipelineSection({ pipeline, location, departmentFilter }: { pipe
       } else {
         setOrders(prev => ({ ...prev, [status]: json.orders ?? [] }));
         setFailedMonths(prev => ({ ...prev, [status]: json.failedMonths ?? [] }));
+        setTestHidden(prev => ({ ...prev, [status]: json.testOrdersHidden ?? 0 }));
         setFetchError(null);
       }
     } catch {
@@ -354,6 +358,12 @@ export function PipelineSection({ pipeline, location, departmentFilter }: { pipe
                   const isLoading  = loading === st;
                   const rawRows    = orders[st] ?? [];
                   const missing    = failedMonths[st] ?? [];
+                  const hidden     = testHidden[st] ?? 0;
+                  const hiddenNote = hidden > 0 && (
+                    <p className="px-3 py-1.5 border-b border-slate-100 text-slate-400">
+                      {hidden} test order{hidden === 1 ? '' : 's'} hidden.
+                    </p>
+                  );
                   const missingNote = missing.length > 0 && (
                     <p className="px-3 py-2 border-b border-slate-100 text-red-600">
                       Orders from {missing.map(fmtMonth).join(', ')} didn&apos;t load, so projects from
@@ -406,11 +416,13 @@ export function PipelineSection({ pipeline, location, departmentFilter }: { pipe
                           ) : rawRows.length === 0 ? (
                             <>
                               {missingNote}
+                              {hiddenNote}
                               <p className="p-3 italic text-slate-400">No orders found in last 48 months</p>
                             </>
                           ) : (
                             <>
                               {missingNote}
+                              {hiddenNote}
                               <div className="px-3 pt-2 pb-1 border-b border-slate-100 flex items-center gap-2">
                                 <input
                                   type="text"
