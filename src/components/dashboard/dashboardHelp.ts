@@ -47,6 +47,10 @@ export const DASHBOARD_HELP = {
     what:   'Who can sign in to the dashboard, their role, department, and location.',
     source: 'Clerk sign-in accounts plus user profiles in Supabase.',
   },
+  'tab.preview': {
+    what:   'An in-progress view, visible only to accounts on the preview allowlist.',
+    source: 'PREVIEW_VIEW_USER_IDS environment variable (Clerk user IDs).',
+  },
 
   // ── Department Dashboard ───────────────────────────────────────────────────
   'dash.location': {

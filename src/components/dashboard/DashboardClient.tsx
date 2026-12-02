@@ -13,6 +13,7 @@ import MyDashboardClient from './MyDashboardClient';
 import LaborCostPage from './LaborCostPage';
 import InventoryPage from './InventoryPage';
 import DesignQualityPage from './DesignQualityPage';
+import PreviewPage from './PreviewPage';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { HelpTip, HelpTipProvider, HelpToggle } from './HelpTip';
 
@@ -29,7 +30,7 @@ interface LocationCounts {
 }
 
 export function DashboardClient({ pipeline }: { pipeline: PipelineCount[] }) {
-  const [mainTab, setMainTab] = useState<'dashboard' | 'scheduling' | 'inventory' | 'scorecards' | 'kpis' | 'designQuality' | 'growth' | 'labor' | 'team'>('dashboard');
+  const [mainTab, setMainTab] = useState<'dashboard' | 'scheduling' | 'inventory' | 'scorecards' | 'kpis' | 'designQuality' | 'growth' | 'labor' | 'team' | 'preview'>('dashboard');
   // Redirect user role to personal dashboard handled server-side
   const { user, loading: userLoading, error: userError, retry: retryUser } = useCurrentUser();
 
@@ -112,6 +113,7 @@ export function DashboardClient({ pipeline }: { pipeline: PipelineCount[] }) {
           ...((user?.permissions.canViewScheduling ?? false) ? [['growth', 'Growth & Distribution'] as const] : []),
           ...(user?.profile.role === 'admin'      ? [['labor', 'Labor Cost'] as const] : []),
           ...(user?.permissions.canManageUsers    ? [['team', 'Team Access'] as const] : []),
+          ...(user?.permissions.canViewPreview    ? [['preview', 'Preview'] as const] : []),
         ] as const).map(([id, label]) => (
           <button
             key={id}
@@ -170,6 +172,8 @@ export function DashboardClient({ pipeline }: { pipeline: PipelineCount[] }) {
       {mainTab === 'labor' && user?.profile.role === 'admin' && <LaborCostPage />}
       {/* ── TEAM ACCESS TAB ─────────────────────────────────────────────────── */}
       {mainTab === 'team' && user.permissions.canManageUsers && <UserManagementPage />}
+      {/* ── PREVIEW TAB (allowlisted users only; API enforces it too) ─────── */}
+      {mainTab === 'preview' && user.permissions.canViewPreview && <PreviewPage />}
       {/* ── SCHEDULING TAB ───────────────────────────────────────────────────── */}
       {mainTab === 'scheduling' && user.permissions.canViewScheduling && (
         <SchedulePage

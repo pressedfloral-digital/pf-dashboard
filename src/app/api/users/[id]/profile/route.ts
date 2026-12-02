@@ -2,6 +2,7 @@ import { auth } from "@clerk/nextjs/server";
 import { createClient } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
 import { derivePermissions } from "@/lib/permissions";
+import { canViewPreview } from "@/lib/previewAccess";
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -49,7 +50,8 @@ export async function GET(
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
-  const permissions = derivePermissions(target);
+  // Preview access follows the impersonated user, so the tab hides while impersonating
+  const permissions = { ...derivePermissions(target), canViewPreview: canViewPreview(target.clerk_user_id) };
 
   return NextResponse.json({ profile: target, permissions });
 }
