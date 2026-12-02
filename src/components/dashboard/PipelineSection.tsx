@@ -61,6 +61,12 @@ type ShopifyFlagRow = {
   flags: string[];
 };
 
+/** '2026-10' → 'Oct 2026' */
+function fmtMonth(ym: string): string {
+  const [y, m] = ym.split('-').map(Number);
+  return new Date(y, m - 1, 1).toLocaleString('en-US', { month: 'short', year: 'numeric' });
+}
+
 export function PipelineSection({ pipeline, location, departmentFilter }: { pipeline: PipelineCount[] | null; location: string; departmentFilter?: string | null }) {
   type OrderRow = { id: string; num: string; name: string; variant: string; orderDate: string; eventDate: string; staff: string; enteredAt: string; days: number; daysLabel: string };
 
@@ -68,6 +74,9 @@ export function PipelineSection({ pipeline, location, departmentFilter }: { pipe
   const [orders, setOrders]         = useState<Record<string, OrderRow[]>>({});
   const [loading, setLoading]       = useState<string | null>(null);
   const [fetchError, setFetchError] = useState<string | null>(null);
+  // Months of orders ('YYYY-MM') that didn't load for each status's drill-down
+  const [failedMonths, setFailedMonths] = useState<Record<string, string[]>>({});
+  const [exporting, setExporting] = useState(false);
   const [search, setSearch]         = useState('');
   const [sortCol, setSortCol]       = useState<SortCol>('eventDate');
   const [sortDir, setSortDir]       = useState<SortDir>('asc');
@@ -82,6 +91,7 @@ export function PipelineSection({ pipeline, location, departmentFilter }: { pipe
   useEffect(() => {
     setExpanded(null);
     setOrders({});
+    setFailedMonths({});
   }, [location]);
 
   // Fetch Shopify hold count + orders whenever location changes
@@ -131,7 +141,8 @@ export function PipelineSection({ pipeline, location, departmentFilter }: { pipe
     setSortDir('asc');
     setFetchError(null);
 
-    if (orders[status]) return;
+    // Reuse a complete load; reload one that had months fail.
+    if (orders[status] && !failedMonths[status]?.length) return;
 
     setLoading(status);
     try {
@@ -141,6 +152,7 @@ export function PipelineSection({ pipeline, location, departmentFilter }: { pipe
         setFetchError(json.error);
       } else {
         setOrders(prev => ({ ...prev, [status]: json.orders ?? [] }));
+        setFailedMonths(prev => ({ ...prev, [status]: json.failedMonths ?? [] }));
         setFetchError(null);
       }
     } catch {
@@ -164,8 +176,6 @@ export function PipelineSection({ pipeline, location, departmentFilter }: { pipe
       </th>
     );
   }
-
-  const [exporting, setExporting] = useState(false);
 
   async function handleExport() {
     setExporting(true);
@@ -343,6 +353,13 @@ export function PipelineSection({ pipeline, location, departmentFilter }: { pipe
                   const isExpanded = expanded === st;
                   const isLoading  = loading === st;
                   const rawRows    = orders[st] ?? [];
+                  const missing    = failedMonths[st] ?? [];
+                  const missingNote = missing.length > 0 && (
+                    <p className="px-3 py-2 border-b border-slate-100 text-red-600">
+                      Orders from {missing.map(fmtMonth).join(', ')} didn&apos;t load, so projects from
+                      {missing.length === 1 ? ' that month' : ' those months'} are missing from this list. Close and reopen to retry.
+                    </p>
+                  );
 
                   const q = search.trim().toLowerCase();
                   const filtered = q
@@ -383,13 +400,17 @@ export function PipelineSection({ pipeline, location, departmentFilter }: { pipe
                       {isExpanded && (
                         <div className="mt-1 mb-2 ml-1 rounded border border-slate-200 bg-white text-xs">
                           {isLoading ? (
-                            <p className="p-3 italic text-slate-400">Loading orders… (scanning up to 30 months)</p>
+                            <p className="p-3 italic text-slate-400">Loading orders… (scanning 48 months, about 30 seconds)</p>
                           ) : fetchError ? (
                             <p className="p-3 text-red-500">{fetchError}</p>
                           ) : rawRows.length === 0 ? (
-                            <p className="p-3 italic text-slate-400">No orders found in last 48 months</p>
+                            <>
+                              {missingNote}
+                              <p className="p-3 italic text-slate-400">No orders found in last 48 months</p>
+                            </>
                           ) : (
                             <>
+                              {missingNote}
                               <div className="px-3 pt-2 pb-1 border-b border-slate-100 flex items-center gap-2">
                                 <input
                                   type="text"

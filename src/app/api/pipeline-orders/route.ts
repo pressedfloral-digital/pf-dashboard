@@ -1,10 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@clerk/nextjs/server';
-import { pfGetAll, pfPost, fmtDate } from '@/lib/pf-api';
+import { pfGetReport, pfPost, fmtDate } from '@/lib/pf-api';
 import { supabase } from '@/lib/supabase';
 import { weeklyReportLineKeyer } from '@/lib/weeklyReportLineKey';
 
 export const maxDuration = 120;
+
+const MONTHS = 48;
+// Months are loaded one at a time (the API serves one WeeklyReport at once),
+// ~30s for all 48. If the API stays busy, stop loading months early enough to
+// leave time for the staff Search and history lookups below, and report the
+// months not loaded instead of timing out or silently returning low counts.
+const MONTHS_DEADLINE_MS = 80_000;
 
 interface WeeklyReportItem {
   orderProductUuid?: string;
@@ -78,64 +85,55 @@ export async function GET(req: NextRequest) {
     const staffLocationMap: Record<string, string> = {};
     staffRows?.forEach(r => { staffLocationMap[r.name] = r.location; });
 
-    // Build monthly date-range paths going back 30 months
-    const paths: string[] = [];
-    const today = new Date();
-
-    for (let m = 0; m < 48; m++) {
-      const y  = today.getFullYear();
-      const mo = today.getMonth() - m;
-      const firstOfMonth = new Date(y, mo, 1);
-      const lastOfMonth  = m === 0 ? today : new Date(y, mo + 1, 0);
-      paths.push(
-        `/OrderProducts/WeeklyReport?startDate=${fmtDate(firstOfMonth)}&endDate=${fmtDate(lastOfMonth)}`
-      );
-    }
-
-    // Fetch all months in parallel batches of 8
     // One entry per order product, identical lines included.
     const lineKey = weeklyReportLineKeyer();
     const orders: { id: string; num: string; name: string; variant: string; orderDate: string; eventDate: string; staff: string; enteredAt: string; days: number; daysLabel: string; location: string }[] = [];
+    const failedMonths: string[] = []; // 'YYYY-MM', newest first
+    const started = Date.now();
+    const today = new Date();
 
-    for (let i = 0; i < paths.length; i += 8) {
-      const results = await pfGetAll<WeeklyReportItem[]>(paths.slice(i, i + 8));
-      results.forEach(items => {
-        if (!items) return;
-        items.forEach(item => {
-          if (item.status !== status) return;
-          // Allow blank-location orders through — we resolve them via staff_locations after Search
-          if (location !== 'All' && item.location && item.location !== location) return;
-          const num = String(item.orderNumber ?? item.shopifyOrderNumber ?? '');
-          if (!num) return;
-          const id = lineKey(num, item);
-          if (id === null) return;
-          // Use orderDateUpdated (status change) if available, else fall back to order received date
-          const statusDateStr = item.orderDateUpdated ?? item.originalOrderDate ?? null;
-          const days = statusDateStr
-            ? Math.floor((Date.now() - new Date(statusDateStr).getTime()) / 86_400_000)
-            : -1;
-          const daysLabel = item.orderDateUpdated ? 'in status' : 'order age';
+    for (let m = 0; m < MONTHS; m++) {
+      const first = new Date(today.getFullYear(), today.getMonth() - m, 1);
+      const last  = m === 0 ? today : new Date(today.getFullYear(), today.getMonth() - m + 1, 0);
+      const month = fmtDate(first).slice(0, 7);
+      const items = Date.now() - started < MONTHS_DEADLINE_MS
+        ? await pfGetReport<WeeklyReportItem[]>(`/OrderProducts/WeeklyReport?startDate=${fmtDate(first)}&endDate=${fmtDate(last)}`)
+        : null;
+      if (!items) { failedMonths.push(month); continue; }
+      items.forEach(item => {
+        if (item.status !== status) return;
+        // Allow blank-location orders through — we resolve them via staff_locations after Search
+        if (location !== 'All' && item.location && item.location !== location) return;
+        const num = String(item.orderNumber ?? item.shopifyOrderNumber ?? '');
+        if (!num) return;
+        const id = lineKey(num, item);
+        if (id === null) return;
+        // Use orderDateUpdated (status change) if available, else fall back to order received date
+        const statusDateStr = item.orderDateUpdated ?? item.originalOrderDate ?? null;
+        const days = statusDateStr
+          ? Math.floor((Date.now() - new Date(statusDateStr).getTime()) / 86_400_000)
+          : -1;
+        const daysLabel = item.orderDateUpdated ? 'in status' : 'order age';
 
-          orders.push({
-            id,
-            num,
-            name:      item.orderName ?? '',
-            variant:   item.variantTitle ?? '',
-            orderDate: item.originalOrderDate?.split('T')[0] ?? '',
-            eventDate: item.eventDate?.split('T')[0] ?? '',
-            staff:     '',
-            enteredAt: '',
-            location:  item.location ?? '',
-            days,
-            daysLabel,
-          });
+        orders.push({
+          id,
+          num,
+          name:      item.orderName ?? '',
+          variant:   item.variantTitle ?? '',
+          orderDate: item.originalOrderDate?.split('T')[0] ?? '',
+          eventDate: item.eventDate?.split('T')[0] ?? '',
+          staff:     '',
+          enteredAt: '',
+          location:  item.location ?? '',
+          days,
+          daysLabel,
         });
       });
       if (orders.length >= 10000) break;
     }
 
     if (!orders.length) {
-      return NextResponse.json({ orders: [], total: 0 });
+      return NextResponse.json({ orders: [], total: 0, failedMonths });
     }
 
     // Sort by event date ascending (most urgent first)
@@ -190,7 +188,7 @@ export async function GET(req: NextRequest) {
       filteredOrders.forEach(o => { o.enteredAt = enteredMap[o.id] ?? ''; });
     }
 
-    return NextResponse.json({ orders: filteredOrders, total: filteredOrders.length });
+    return NextResponse.json({ orders: filteredOrders, total: filteredOrders.length, failedMonths });
   } catch (e) {
     return NextResponse.json({ error: String(e) }, { status: 500 });
   }
