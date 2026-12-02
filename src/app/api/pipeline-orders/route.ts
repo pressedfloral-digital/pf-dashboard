@@ -3,6 +3,7 @@ import { auth } from '@clerk/nextjs/server';
 import { pfGetReport, pfPost, fmtDate } from '@/lib/pf-api';
 import { supabase } from '@/lib/supabase';
 import { weeklyReportLineKeyer } from '@/lib/weeklyReportLineKey';
+import { isTestOrderName } from '@/lib/testOrders';
 
 export const maxDuration = 120;
 
@@ -102,6 +103,7 @@ export async function GET(req: NextRequest) {
       if (!items) { failedMonths.push(month); continue; }
       items.forEach(item => {
         if (item.status !== status) return;
+        if (isTestOrderName(item.orderName)) return;
         // Allow blank-location orders through — we resolve them via staff_locations after Search
         if (location !== 'All' && item.location && item.location !== location) return;
         const num = String(item.orderNumber ?? item.shopifyOrderNumber ?? '');
