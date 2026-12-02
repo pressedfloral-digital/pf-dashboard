@@ -13,7 +13,7 @@ import {
 // Click a status to list its projects, longest-waiting first.
 
 interface ManagerOption extends OwnershipScope { id: string; name: string; role: string }
-interface Payload { items: StatusItem[]; managers: ManagerOption[]; failedMonths: number; generatedAt: string }
+interface Payload { items: StatusItem[]; managers: ManagerOption[]; failedMonths: string[]; generatedAt: string }
 
 const LOCATIONS = ['Utah', 'Georgia'] as const;
 const EVERYONE = '__all__';
@@ -23,6 +23,12 @@ const DEPT_STYLE: Record<Department, { box: string; text: string; ring: string }
   Design:       { box: 'bg-indigo-50 border-indigo-200', text: 'text-indigo-800', ring: 'ring-indigo-500' },
   Fulfillment:  { box: 'bg-amber-50 border-amber-200',   text: 'text-amber-800',  ring: 'ring-amber-500' },
 };
+
+/** '2026-10' → 'Oct 2026' */
+function fmtMonth(ym: string): string {
+  const [y, m] = ym.split('-').map(Number);
+  return new Date(y, m - 1, 1).toLocaleString('en-US', { month: 'short', year: 'numeric' });
+}
 
 function fmtAvg(d: number | null): string {
   return d === null ? '—' : `${d.toFixed(1)} d`;
@@ -129,7 +135,7 @@ export default function PreviewPage() {
 
       {error && <p className="text-sm text-red-600">{error}</p>}
       {loading && !data && (
-        <p className="text-sm text-slate-500">Loading every project&apos;s status. This scans 4 years of orders and can take up to a minute…</p>
+        <p className="text-sm text-slate-500">Loading every project&apos;s status. This scans 4 years of orders and takes about 30 seconds…</p>
       )}
 
       {data && (
@@ -138,8 +144,11 @@ export default function PreviewPage() {
             Average days counts how long the projects in each status <em>right now</em> have been there, from the
             last time each project was updated (or its order date if it was never updated). An edit that doesn&apos;t
             change the status can reset that date. As of {new Date(data.generatedAt).toLocaleString()}.
-            {data.failedMonths > 0 && (
-              <span className="text-red-600"> {data.failedMonths} month{data.failedMonths === 1 ? '' : 's'} of orders failed to load, so counts may be low. Try Refresh.</span>
+            {data.failedMonths.length > 0 && (
+              <span className="text-red-600">
+                {' '}Orders from {data.failedMonths.map(fmtMonth).join(', ')} didn&apos;t load, so projects from
+                {data.failedMonths.length === 1 ? ' that month' : ' those months'} are missing. Try Refresh.
+              </span>
             )}
             {noLocation > 0 && (
               <span> {noLocation} project{noLocation === 1 ? ' has' : 's have'} no location set and only appear under All locations.</span>

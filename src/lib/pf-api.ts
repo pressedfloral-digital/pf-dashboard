@@ -108,6 +108,26 @@ export async function pfGetAll<T>(paths: string[]): Promise<(T | null)[]> {
   );
 }
 
+// The API serves only one WeeklyReport at a time and turns the rest away with
+// 503 (Retry-After 10s). If another request (another viewer, or a cron) holds
+// that slot, wait it out before trying the month again.
+const REPORT_BUSY_WAIT_MS = 10_000;
+const REPORT_ATTEMPTS = 3;
+
+/** One WeeklyReport (or other one-at-a-time report), or null if it still
+ *  fails after REPORT_ATTEMPTS. Call these one after another, not in
+ *  parallel — a parallel burst always loses some to the busy slot. */
+export async function pfGetReport<T>(path: string): Promise<T | null> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await pfGet<T>(path);
+    } catch {
+      if (attempt >= REPORT_ATTEMPTS) return null;
+      await new Promise(r => setTimeout(r, REPORT_BUSY_WAIT_MS));
+    }
+  }
+}
+
 /** Format a Date as YYYY-MM-DD */
 export function fmtDate(d: Date): string {
   return d.toISOString().split('T')[0];
