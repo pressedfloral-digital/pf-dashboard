@@ -22,6 +22,7 @@ interface Piece {
   seconds_spent: number;
   completed_at: string | null;
   graded_by_name: string | null;
+  other_designers?: string[];
 }
 
 interface Designer {
@@ -142,19 +143,33 @@ function GradingView() {
     }
   }, [weekOf]);
 
-  const generate = async () => {
+  const generate = async (allowMissingHours = false): Promise<void> => {
     if (!weekOf) return;
     setGenerating(true);
     setError(null);
     setNotice(null);
     try {
-      const d = await api<WeekData & { added: number; refreshed: number }>('/api/design-quality', {
-        method: 'POST', body: JSON.stringify({ weekOf }),
+      const res = await fetch('/api/design-quality', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ weekOf, allowMissingHours }),
       });
-      setData(d);
-      setNotice(d.added
-        ? `Picked frames for ${d.added} designer${d.added === 1 ? '' : 's'}.`
-        : 'No new designers this week — everyone already has their frames.');
+      const d = await res.json().catch(() => ({}));
+      if (res.status === 409 && d.code === 'NO_HOURS') {
+        setGenerating(false);
+        if (confirm(`${d.error}\n\nPick anyway?`)) return generate(true);
+        return;
+      }
+      if (!res.ok) throw new Error(d.error ?? `Request failed (${res.status})`);
+      const week = d as WeekData & { added: number; raised: string[]; hoursUploaded: boolean };
+      setData(week);
+      const parts: string[] = [];
+      if (week.added) parts.push(`Picked frames for ${week.added} designer${week.added === 1 ? '' : 's'}.`);
+      if (week.raised.length) parts.push(`Hours came in, so more frames were picked for: ${week.raised.join(', ')}.`);
+      if (!parts.length) parts.push(week.hoursUploaded
+        ? 'Everything’s up to date — hours and designers already match.'
+        : 'Still no hours uploaded for this week.');
+      setNotice(parts.join(' '));
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -240,7 +255,7 @@ function GradingView() {
             No frames picked yet for <span className="font-medium">{weekLabel(data.weekOf)}</span>.
           </p>
           <button
-            onClick={generate}
+            onClick={() => generate()}
             disabled={generating}
             className="mt-4 px-4 py-2 rounded-md bg-indigo-600 text-white text-sm font-medium hover:bg-indigo-700 disabled:opacity-60"
           >
@@ -263,14 +278,21 @@ function GradingView() {
               </div>
             </div>
             <button
-              onClick={generate}
+              onClick={() => generate()}
               disabled={generating}
-              title="Adds anyone missing (e.g. hours uploaded late). Existing picks and grades are kept."
+              title="Picks up hours uploaded after frames were picked (adding frames where the new hours call for more) and adds any designer who's missing. Never removes frames or touches grades."
               className="px-3 py-1.5 rounded-md border border-slate-200 bg-white text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-60"
             >
-              {generating ? 'Checking…' : 'Check for missing designers'}
+              {generating ? 'Refreshing…' : 'Refresh hours & designers'}
             </button>
           </div>
+
+          {active.length > 0 && active.every(d => d.hours === null) && (
+            <div className="rounded-md border border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-800">
+              No hours were found for anyone this week, so every designer got 1 frame. Once the week&apos;s Rippling hours are uploaded,
+              click <span className="font-medium">Refresh hours &amp; designers</span> to pick the extra frames.
+            </div>
+          )}
 
           <div className="grid gap-6 lg:grid-cols-2">
             {groupByLocation(data.designers).map(([loc, designers]) => (
@@ -371,9 +393,14 @@ function DesignerDetail({
   const toggleSkip = () => run(() => api(`/api/design-quality/designers/${designer.id}`, {
     method: 'PATCH', body: JSON.stringify({ excluded: !designer.excluded }),
   }));
-  const repick = (p: Piece) => {
-    if (!confirm(`Swap order #${p.order_num} for a different random frame from ${designer.designer_name}?`)) return;
-    run(() => api(`/api/design-quality/pieces/${p.id}`, { method: 'POST', body: JSON.stringify({ action: 'repick' }) }));
+  const repick = (p: Piece, hasGrades: boolean) => {
+    const msg = hasGrades
+      ? `Order #${p.order_num} already has grades. Discard them and swap it for a different random frame from ${designer.designer_name}?`
+      : `Swap order #${p.order_num} for a different random frame from ${designer.designer_name}?`;
+    if (!confirm(msg)) return;
+    run(() => api(`/api/design-quality/pieces/${p.id}`, {
+      method: 'POST', body: JSON.stringify({ action: 'repick', discardGrades: hasGrades }),
+    }));
   };
 
   const totals = designer.pieces.map(p => pieceTotal(p.scores));
@@ -452,8 +479,9 @@ function DesignerDetail({
           piece={piece}
           disabled={busy}
           onChange={onPieceChange}
-          onRepick={() => repick(piece)}
+          onRepick={hasGrades => repick(piece, hasGrades)}
           canRepick={designer.unpicked_count > 0}
+          designerName={designer.designer_name}
         />
       ) : (
         <p className="text-sm text-slate-500">No frames picked for this designer.</p>
@@ -469,13 +497,14 @@ function scoreLabelTotal(n: number): string {
 // ── Piece editor ──────────────────────────────────────────────────────────────
 
 function PieceEditor({
-  piece, disabled, onChange, onRepick, canRepick,
+  piece, disabled, onChange, onRepick, canRepick, designerName,
 }: {
   piece: Piece;
   disabled: boolean;
   onChange: (p: Piece) => void;
-  onRepick: () => void;
+  onRepick: (hasGrades: boolean) => void;
   canRepick: boolean;
+  designerName: string;
 }) {
   const [local, setLocal] = useState<Piece>(piece);
   const [saving, setSaving] = useState(false);
@@ -604,14 +633,14 @@ function PieceEditor({
           </div>
         </div>
         <div className="flex items-center gap-3">
-          {!hasGrades && canRepick && (
-            <button
-              onClick={onRepick}
-              disabled={disabled}
-              className="px-3 py-1.5 rounded-md border border-slate-200 bg-white text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-60"
-              title="Swap for a different random frame from this designer (e.g. a print or a frame with no usable photo)"
-            >Pick a different frame</button>
-          )}
+          <button
+            onClick={() => onRepick(hasGrades)}
+            disabled={disabled || !canRepick}
+            className="px-3 py-1.5 rounded-md border border-indigo-200 bg-indigo-50 text-xs font-medium text-indigo-700 hover:bg-indigo-100 disabled:opacity-50 disabled:cursor-not-allowed"
+            title={canRepick
+              ? 'Swap for a different random frame from this designer — e.g. the wrong designer’s photo, a print, or no usable photo'
+              : `${designerName} has no other frames from this week to pick from`}
+          >↻ Wrong frame? Pick another</button>
           <div className="text-right">
             <div className="text-2xl font-semibold text-slate-900">
               {scoreLabelTotal(total)}<span className="text-base font-normal text-slate-400"> / {RUBRIC_MAX}</span>
@@ -620,6 +649,14 @@ function PieceEditor({
           </div>
         </div>
       </div>
+
+      {!!local.other_designers?.length && (
+        <div className="rounded-md border border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-800">
+          <span className="font-medium">{local.other_designers.join(' and ')}</span> also uploaded a design for this frame.
+          Grade <span className="font-medium">{designerName}</span>&apos;s first upload — or, if you can&apos;t tell which is theirs,
+          use <span className="font-medium">Wrong frame? Pick another</span>.
+        </div>
+      )}
 
       <div className="flex items-center justify-between text-xs text-slate-500">
         <span>Click a score to set it, click it again to clear it. Changes save automatically.</span>

@@ -117,12 +117,18 @@ export async function loadWeek(weekOf: string) {
   if (piecesRes.error) throw piecesRes.error;
   const pieces = (piecesRes.data ?? []) as PieceRow[];
   const designers = ((designersRes.data ?? []) as DesignerRow[])
-    .map(({ candidate_frames, ...d }) => ({
-      ...d,
-      hours: d.hours === null ? null : Number(d.hours),
-      unpicked_count: Math.max(0, (candidate_frames?.length ?? 0) - pieces.filter(p => p.designer_id === d.id).length),
-      pieces: pieces.filter(p => p.designer_id === d.id),
-    }))
+    .map(({ candidate_frames, ...d }) => {
+      // Other designers who also uploaded to a picked frame, for the warning.
+      const others = new Map((candidate_frames ?? []).map(f => [f.orderProductUuid, f.otherDesigners ?? []]));
+      return {
+        ...d,
+        hours: d.hours === null ? null : Number(d.hours),
+        unpicked_count: Math.max(0, (candidate_frames?.length ?? 0) - pieces.filter(p => p.designer_id === d.id).length),
+        pieces: pieces
+          .filter(p => p.designer_id === d.id)
+          .map(p => ({ ...p, other_designers: others.get(p.order_product_uuid) ?? [] })),
+      };
+    })
     .sort((a, b) =>
       Number(a.excluded) - Number(b.excluded)
       || (a.location ?? '~').localeCompare(b.location ?? '~')

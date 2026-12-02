@@ -19,6 +19,10 @@ import { canonicalAssignmentStaffName, normalizeAssignmentStaffName } from '@/li
 import { isNonProductionStaff } from '@/lib/nonProductionStaff';
 
 const LOOKBACK_DAYS = 90;
+// How far past the week to look for another designer's later upload to the
+// same frame. Keeps every request well under the PF API's 366-day limit
+// (90 + 7 + 60 ≈ 160 days), even when picking a week from long ago.
+const LATER_UPLOAD_DAYS = 60;
 const TZ = 'America/Denver';
 
 export interface QualifyingFrame {
@@ -26,6 +30,9 @@ export interface QualifyingFrame {
   orderProductUuid: string;
   variantTitle: string | null;
   firstNoResponseAt: string;
+  /** Other designers who also uploaded a design for this frame (rare —
+   *  e.g. a redesign after a disapproval or a move between locations). */
+  otherDesigners?: string[];
 }
 
 export interface DesignerWeek {
@@ -71,12 +78,33 @@ async function fetchFrameCompletedEvents(start: string, end: string): Promise<Co
   return events;
 }
 
+export interface WeekSelection {
+  designers: DesignerWeek[];
+  /** False when no one has hours uploaded for the week yet (Rippling upload). */
+  hoursUploaded: boolean;
+}
+
 /** Every designer with at least one frame first reaching No Response in the week. */
-export async function loadDesignerWeeks(weekOf: string): Promise<DesignerWeek[]> {
+export async function loadDesignerWeeks(weekOf: string): Promise<WeekSelection> {
   const weekEnd = isoAddDays(weekOf, 6);
-  // Fetch one extra day each side so the Denver-calendar filter below sees
-  // every event regardless of how the API buckets its date range.
-  const events = await fetchFrameCompletedEvents(isoAddDays(weekOf, -LOOKBACK_DAYS), isoAddDays(weekEnd, 1));
+  // Read past the week's end (up to today, at most LATER_UPLOAD_DAYS, plus a
+  // day for how the API buckets dates): a later upload by a different
+  // designer is how we spot a frame two designers worked on.
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: TZ });
+  const laterLimit = isoAddDays(weekEnd, LATER_UPLOAD_DAYS);
+  const readThrough = today < weekEnd ? weekEnd : today > laterLimit ? laterLimit : today;
+  const events = await fetchFrameCompletedEvents(isoAddDays(weekOf, -LOOKBACK_DAYS), isoAddDays(readThrough, 1));
+
+  const designersByProduct = new Map<string, Set<string>>();
+  for (const e of events) {
+    const raw = e.staffName?.trim();
+    if (!raw || isNonProductionStaff(raw)) continue;
+    const name = staffDisplayName(raw);
+    if (isNonProductionStaff(name)) continue;
+    const set = designersByProduct.get(e.orderProductUuid) ?? new Set<string>();
+    set.add(name);
+    designersByProduct.set(e.orderProductUuid, set);
+  }
 
   const firstByProduct = new Map<string, CompletionEvent>();
   for (const e of events) {
@@ -94,11 +122,14 @@ export async function loadDesignerWeeks(weekOf: string): Promise<DesignerWeek[]>
     if (isNonProductionStaff(name)) continue;
     const key = normalizeAssignmentStaffName(name);
     const entry = framesByDesigner.get(key) ?? { name, frames: [] };
+    const others = [...(designersByProduct.get(e.orderProductUuid) ?? [])]
+      .filter(n => normalizeAssignmentStaffName(n) !== key);
     entry.frames.push({
       orderNum: String(e.orderNumber),
       orderProductUuid: e.orderProductUuid,
       variantTitle: e.variantTitle ?? null,
       firstNoResponseAt: e.effectiveAt,
+      ...(others.length ? { otherDesigners: others } : {}),
     });
     framesByDesigner.set(key, entry);
   }
@@ -127,7 +158,7 @@ export async function loadDesignerWeeks(weekOf: string): Promise<DesignerWeek[]>
     if (r.name && r.location) staffLocation.set(normalizeAssignmentStaffName(r.name), r.location);
   }
 
-  return [...framesByDesigner.entries()]
+  const designers = [...framesByDesigner.entries()]
     .map(([key, { name, frames }]) => {
       const h = hoursByKey.get(key);
       return {
@@ -140,6 +171,8 @@ export async function loadDesignerWeeks(weekOf: string): Promise<DesignerWeek[]>
       };
     })
     .sort((a, b) => (a.location ?? '~').localeCompare(b.location ?? '~') || a.designerName.localeCompare(b.designerName));
+  const hoursUploaded = (hoursRes.data ?? []).some(r => Number(r.actual_hours ?? 0) > 0);
+  return { designers, hoursUploaded };
 }
 
 /** Monday (YYYY-MM-DD) of the most recently finished Mon–Sun week, Denver time. */

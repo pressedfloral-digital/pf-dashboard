@@ -81,20 +81,24 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
   }
 }
 
-// POST /api/design-quality/pieces/:id  { action: 'repick' }
-// Swaps an ungraded piece for a different random frame from the same designer
-// and week (e.g. a bloom-stock print, or a frame with no usable photo).
+// POST /api/design-quality/pieces/:id  { action: 'repick', discardGrades? }
+// Swaps a piece for a different random frame from the same designer and week
+// (e.g. a bloom-stock print, a frame with no usable photo, or one another
+// designer also uploaded to). A piece that already has grades is only swapped
+// with discardGrades: true — the grader confirms losing them first.
 export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   const grader = await requireGrader();
   if (grader instanceof NextResponse) return grader;
   const id = Number((await ctx.params).id);
-  const { action } = (await req.json().catch(() => ({}))) as { action?: string };
+  const { action, discardGrades } = (await req.json().catch(() => ({}))) as { action?: string; discardGrades?: boolean };
   if (action !== 'repick') return NextResponse.json({ error: 'Unknown action' }, { status: 400 });
 
   try {
     const piece = await loadPiece(id);
     if (!piece) return NextResponse.json({ error: 'Not found' }, { status: 404 });
-    if (isGraded(piece)) return NextResponse.json({ error: 'This frame already has grades — clear them before re-picking.' }, { status: 400 });
+    if (isGraded(piece) && !discardGrades) {
+      return NextResponse.json({ error: 'This frame already has grades — confirm discarding them to pick a different frame.' }, { status: 400 });
+    }
 
     const [{ data: designer, error: dErr }, { data: siblings, error: sErr }] = await Promise.all([
       supabase.from('design_quality_designers').select('*').eq('id', piece.designer_id).single(),
