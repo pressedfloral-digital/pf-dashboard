@@ -104,3 +104,18 @@ test('picks prefer orders not already picked, and never repeat a product', () =>
   assert.deepEqual(choosePicks([f('100', 'a'), f('100', 'b')], [], 2).map(p => p.orderNum), ['100', '100']);
   assert.deepEqual(choosePicks(candidates, [], 0), []);
 });
+
+test('frames another designer also uploaded to are picked only as a last resort', () => {
+  const f = (order: string, uuid: string, otherDesigners?: string[]) => ({ orderNum: order, orderProductUuid: uuid, otherDesigners });
+  const shared = f('100', 'a', ['Rosemary Jones']);
+  const candidates = [shared, f('200', 'b'), f('300', 'c')];
+  for (let i = 0; i < 50; i++) {
+    const picks = choosePicks(candidates, [], 2);
+    assert.ok(!picks.includes(shared), 'shared frame picked while clean ones were left');
+  }
+  // Needed to reach the count: it's used.
+  assert.equal(choosePicks(candidates, [], 3).length, 3);
+  // A clean frame from an already-picked order still beats a shared frame from a new one.
+  const picks = choosePicks([shared, f('200', 'b2')], [f('200', 'b')], 1);
+  assert.equal(picks[0].orderProductUuid, 'b2');
+});

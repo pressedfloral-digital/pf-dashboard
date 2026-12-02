@@ -4,6 +4,7 @@ import { randomInt } from 'crypto';
 export interface PickCandidate {
   orderNum: string;
   orderProductUuid: string;
+  otherDesigners?: string[];
 }
 
 /** Fisher–Yates shuffle with the crypto RNG (or an injected one, in tests). */
@@ -17,10 +18,15 @@ export function shuffle<T>(items: T[], rand: (n: number) => number = randomInt):
 }
 
 /**
- * Picks `need` random frames a designer doesn't already have picked. Frames
- * from an order that's already picked come last: an order with two frames
- * on it would otherwise show the grader the same order number twice. Those
- * are only used when the designer has no other frames left.
+ * Picks `need` random frames a designer doesn't already have picked, best
+ * first:
+ *   1. frames only this designer uploaded to, from an order not yet picked;
+ *   2. frames only this designer uploaded to, from an already-picked order
+ *      (an order with two frames on it shows the grader the same order
+ *      number twice — mildly confusing);
+ *   3. frames another designer also uploaded to (the grader could end up
+ *      scoring the wrong person's work), new orders first;
+ *   4. anything left.
  */
 export function choosePicks<T extends PickCandidate>(
   candidates: T[],
@@ -33,13 +39,17 @@ export function choosePicks<T extends PickCandidate>(
   const pool = shuffle(candidates.filter(f => !takenProducts.has(f.orderProductUuid)), rand);
   const orders = new Set(existing.map(p => p.orderNum));
   const picks: T[] = [];
-  for (const f of pool) {
-    if (picks.length >= need) break;
-    if (!orders.has(f.orderNum)) { picks.push(f); orders.add(f.orderNum); }
-  }
-  for (const f of pool) {
-    if (picks.length >= need) break;
-    if (!picks.includes(f)) picks.push(f);
-  }
+  const take = (ok: (f: T) => boolean) => {
+    for (const f of pool) {
+      if (picks.length >= need) return;
+      if (picks.includes(f) || !ok(f)) continue;
+      picks.push(f);
+      orders.add(f.orderNum);
+    }
+  };
+  take(f => !f.otherDesigners?.length && !orders.has(f.orderNum));
+  take(f => !f.otherDesigners?.length);
+  take(f => !orders.has(f.orderNum));
+  take(() => true);
   return picks;
 }

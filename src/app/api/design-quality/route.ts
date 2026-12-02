@@ -32,23 +32,28 @@ export async function GET(req: NextRequest) {
   }
 }
 
-// POST /api/design-quality { weekOf }
-// Picks this week's frames. Safe to run again: designers already set up for
-// the week (and their grades) are left alone — a re-run only adds designers
-// who weren't there yet (e.g. hours uploaded late, a straggler upload) and
-// refreshes the candidate list for re-picks.
+// POST /api/design-quality { weekOf, allowMissingHours? }
+// Picks this week's frames. Safe to run again — the "Refresh hours &
+// designers" button does exactly that:
+//   - designers not set up yet are added with their own random picks;
+//   - for designers already set up, hours are refreshed and, when hours
+//     arrived (or went up) since the last run, their frame count is raised to
+//     what the new hours call for. A count is never lowered here, and grades
+//     are never touched.
+// If nobody has hours uploaded for the week yet, the first pick is refused
+// with code NO_HOURS (everyone would get 1 frame) unless allowMissingHours.
 export async function POST(req: NextRequest) {
   const grader = await requireGrader();
   if (grader instanceof NextResponse) return grader;
 
-  const { weekOf } = (await req.json().catch(() => ({}))) as { weekOf?: string };
+  const { weekOf, allowMissingHours } = (await req.json().catch(() => ({}))) as { weekOf?: string; allowMissingHours?: boolean };
   if (!weekOf || !isMondayIso(weekOf)) return NextResponse.json({ error: 'weekOf must be a Monday (YYYY-MM-DD)' }, { status: 400 });
   if (weekOf > lastCompletedWeekOf()) {
     return NextResponse.json({ error: 'That week isn’t over yet — frames can be picked once it ends on Sunday.' }, { status: 400 });
   }
 
   try {
-    const found = await loadDesignerWeeks(weekOf);
+    const { designers: found, hoursUploaded } = await loadDesignerWeeks(weekOf);
 
     const { data: existingRows, error: existingErr } = await supabase
       .from('design_quality_designers')
@@ -57,17 +62,49 @@ export async function POST(req: NextRequest) {
     if (existingErr) throw existingErr;
     const existingByName = new Map((existingRows as DesignerRow[]).map(d => [d.designer_name, d]));
 
+    const newDesigners = found.filter(d => !existingByName.has(d.designerName));
+    if (!hoursUploaded && newDesigners.length && !allowMissingHours) {
+      return NextResponse.json({
+        error: 'No hours are uploaded for this week yet, so every designer would get 1 frame. Upload the week’s Rippling hours first, or pick anyway and click “Refresh hours & designers” once they’re in.',
+        code: 'NO_HOURS',
+      }, { status: 409 });
+    }
+
     let added = 0;
     let refreshed = 0;
+    const raised: string[] = [];
     for (const d of found) {
       const existing = existingByName.get(d.designerName);
       if (existing) {
-        // Keep the grader's choices (count, skip) — just refresh what can be re-picked.
-        const { error } = await supabase
+        const update: Record<string, unknown> = {
+          candidate_frames: d.frames,
+          frames_available: d.frames.length,
+          updated_at: new Date().toISOString(),
+        };
+        if (!existing.location && d.location) update.location = d.location;
+        const oldHours = existing.hours === null ? null : Number(existing.hours);
+        const hoursChanged = d.hours !== null && d.hours !== oldHours;
+        if (hoursChanged) update.hours = d.hours;
+        // Only react to new hours information, so a count the grader lowered
+        // on purpose isn't bumped back up on every refresh.
+        const target = hoursChanged && !existing.excluded
+          ? Math.min(MAX_PIECES, piecesForHours(d.hours ?? 0), d.frames.length)
+          : existing.target_count;
+        if (target > existing.target_count) update.target_count = target;
+        const { data: updated, error } = await supabase
           .from('design_quality_designers')
-          .update({ candidate_frames: d.frames, frames_available: d.frames.length, updated_at: new Date().toISOString() })
-          .eq('id', existing.id);
+          .update(update)
+          .eq('id', existing.id)
+          .select('*')
+          .single();
         if (error) throw error;
+        if (target > existing.target_count) {
+          const { data: pieces, error: pErr } = await supabase
+            .from('design_quality_pieces').select('*').eq('designer_id', existing.id);
+          if (pErr) throw pErr;
+          await fillPieces(updated as DesignerRow, pieces as PieceRow[]);
+          raised.push(`${d.designerName} ${existing.target_count}→${target}`);
+        }
         refreshed++;
         continue;
       }
@@ -92,7 +129,10 @@ export async function POST(req: NextRequest) {
     }
 
     const week = await loadWeek(weekOf);
-    return NextResponse.json({ ...week, added, refreshed, generatedWeeks: await generatedWeeks(), defaultWeek: lastCompletedWeekOf() });
+    return NextResponse.json({
+      ...week, added, refreshed, raised, hoursUploaded,
+      generatedWeeks: await generatedWeeks(), defaultWeek: lastCompletedWeekOf(),
+    });
   } catch (e) {
     return NextResponse.json({ error: errorMessage(e) }, { status: 500 });
   }
