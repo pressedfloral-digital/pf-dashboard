@@ -3,7 +3,7 @@
  * designed but not yet shipped, from the PF API's monthly WeeklyReport. Shared by /api/design-inventory (one location's schedule) and
  * the order add-on refresh cron (every location's orders).
  */
-import { pfGet, fmtDate } from '@/lib/pf-api';
+import { pfGetReport, fmtDate } from '@/lib/pf-api';
 import { DESIGN_QUEUE_STATUSES, PRESERVATION_STATUSES, DESIGNED_STATUSES, isNonDesignProduct } from '@/lib/designInventory';
 
 /** Every status loadPipelineLines keeps — for looking up order UUIDs. */
@@ -35,23 +35,6 @@ export interface PipelineLine {
   item: WeeklyReportItem;
 }
 
-// If another request (another viewer, or the add-on cron) holds the API's one
-// WeeklyReport slot, wait out its Retry-After before trying the month again.
-const BUSY_WAIT_MS = 10_000;
-const MONTH_ATTEMPTS = 3;
-
-/** One month's report, or null if it still fails after MONTH_ATTEMPTS. */
-async function fetchMonth(path: string): Promise<WeeklyReportItem[] | null> {
-  for (let attempt = 1; ; attempt++) {
-    try {
-      return await pfGet<WeeklyReportItem[]>(path);
-    } catch {
-      if (attempt >= MONTH_ATTEMPTS) return null;
-      await new Promise(r => setTimeout(r, BUSY_WAIT_MS));
-    }
-  }
-}
-
 /** Preservation, Design and designed-not-shipped lines across all
  *  locations. Identical lines on one order (two of the same boutonniere)
  *  are separate items and each kept.
@@ -67,7 +50,7 @@ export async function loadPipelineLines(): Promise<{ lines: PipelineLine[]; fail
   // turns the rest away with 503 (Retry-After 10s), so a parallel burst of 15
   // always lost a month or two.
   const reports: (WeeklyReportItem[] | null)[] = [];
-  for (const path of paths) reports.push(await fetchMonth(path));
+  for (const path of paths) reports.push(await pfGetReport<WeeklyReportItem[]>(path));
 
   // WeeklyReport has no line-item id, so identical lines are told apart by a
   // counter, numbered the same way status-snapshot.ts numbers them.
