@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { RUBRIC, RUBRIC_KEYS, RUBRIC_MAX, piecesForHours, pieceTotal } from '../src/lib/designQualityRubric.ts';
+import { RUBRIC, RUBRIC_KEYS, RUBRIC_MAX, RUBRICS, piecesForHours, pieceTotal, pieceTotal23, rubricFor } from '../src/lib/designQualityRubric.ts';
 import { choosePicks } from '../src/lib/designQualityPick.ts';
 import { aggregate, byDesigner, forLocation, missedLines, periodsFor, type ReportPiece } from '../src/lib/designQualityReport.ts';
 
@@ -30,7 +30,8 @@ test('frames to grade by hours: <20 → 1, 20–30 → 2, 30+ → 3', () => {
 
 test('half points sum and ignore unknown values', () => {
   assert.equal(pieceTotal({ ...full, bloom_tilt: 0.5, quality_in_focus: 0 }), 21.5);
-  assert.equal(pieceTotal({ bloom_tilt: 0.7 as number }), 0);
+  // Stored grades from the sheets can hold any 0–1 value (e.g. ¾); out-of-range values are ignored.
+  assert.equal(pieceTotal({ bloom_tilt: 0.75, bloom_repaired: 2, quality_in_focus: -1 }), 0.75);
 });
 
 test('aggregate pools points across frames and by section', () => {
@@ -118,4 +119,31 @@ test('frames another designer also uploaded to are picked only as a last resort'
   // A clean frame from an already-picked order still beats a shared frame from a new one.
   const picks = choosePicks([shared, f('200', 'b2')], [f('200', 'b')], 1);
   assert.equal(picks[0].orderProductUuid, 'b2');
+});
+
+test('20-point rubric frames: own lines, scaled ×23/20 in Overall, left out of categories', () => {
+  assert.equal(RUBRICS.v20.max, 20);
+  assert.deepEqual(RUBRICS.v20.sections.map(s => s.criteria.length), [6, 5, 4, 5]);
+  assert.equal(new Set([...RUBRICS.v20.keys, ...RUBRICS.v23.keys]).size, 43); // no shared keys
+  assert.equal(rubricFor(undefined).version, 'v23');
+  assert.equal(rubricFor('nope').version, 'v23');
+
+  const v20full = Object.fromEntries(RUBRICS.v20.keys.map(k => [k, 1]));
+  const v20 = piece({ id: 9, rubricVersion: 'v20', scores: { ...v20full, v20_in_focus: 0, v20_tilt: 0 } }); // 18/20
+  assert.equal(pieceTotal(v20.scores, 'v20'), 18);
+  assert.equal(pieceTotal23(v20.scores, 'v20'), 18 * 23 / 20);
+
+  const v23 = piece({ id: 10, scores: { ...full, bloom_tilt: 0 } }); // 22/23
+  const agg = aggregate([v23, v20]);
+  assert.equal(agg.frames, 2);
+  assert.equal(agg.overall.possible, 46);
+  assert.ok(Math.abs(agg.overall.earned - (22 + 20.7)) < 1e-9);
+  // Categories only from the 23-point frame.
+  assert.equal(agg.sections['Bloom Rules'].possible, 7);
+  assert.equal(agg.sections['Bloom Rules'].earned, 6);
+  // All-20-point period: categories have nothing to show.
+  assert.equal(aggregate([v20]).sections['Quality'].pct, null);
+
+  const missed = missedLines(v20);
+  assert.deepEqual(missed.map(m => m.section), ['Shape and Balance', 'Photo Quality']);
 });

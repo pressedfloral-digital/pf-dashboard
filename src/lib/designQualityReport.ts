@@ -6,8 +6,12 @@
  * A frame belongs to the period its graded week starts in (week_of, the
  * Monday), matching how the old sheets were labeled by week. Only frames
  * marked graded count, and designers skipped for a week are left out.
+ *
+ * Frames imported from the Google Sheets may be on the 20-point rubric. They
+ * count in Overall as score × 23/20 (exactly how the sheets compared them),
+ * but not in the category columns, whose sections are the 23-point rubric's.
  */
-import { RUBRIC, RUBRIC_MAX } from './designQualityRubric.ts';
+import { RUBRIC, RUBRIC_MAX, RUBRIC_VERSION, pieceTotal, pieceTotal23, rubricFor } from './designQualityRubric.ts';
 
 export interface ReportPiece {
   id: number;
@@ -21,6 +25,8 @@ export interface ReportPiece {
   notes: string | null;
   seconds: number;
   gradedBy: string | null;
+  /** Rubric the frame was graded on; missing means the current 23-point one. */
+  rubricVersion?: string;
 }
 
 export type ReportLocation = 'Utah' | 'Georgia' | 'Combined';
@@ -119,14 +125,17 @@ function scoreAgg(earned: number, possible: number): ScoreAgg {
   return { earned, possible, pct: possible > 0 ? (earned / possible) * 100 : null };
 }
 
+const isCurrentRubric = (p: ReportPiece) => (p.rubricVersion ?? RUBRIC_VERSION) === RUBRIC_VERSION;
+
 export function aggregate(pieces: ReportPiece[]): QualityAgg {
   const sections: Record<string, ScoreAgg> = {};
+  const current = pieces.filter(isCurrentRubric);
   for (const s of RUBRIC) {
     let earned = 0;
-    for (const p of pieces) for (const c of s.criteria) earned += p.scores[c.key] ?? 0;
-    sections[s.title] = scoreAgg(earned, pieces.length * s.criteria.length);
+    for (const p of current) for (const c of s.criteria) earned += p.scores[c.key] ?? 0;
+    sections[s.title] = scoreAgg(earned, current.length * s.criteria.length);
   }
-  const earned = Object.values(sections).reduce((t, s) => t + s.earned, 0);
+  const earned = pieces.reduce((t, p) => t + pieceTotal23(p.scores, p.rubricVersion), 0);
   const timed = pieces.filter(p => p.seconds > 0);
   return {
     frames: pieces.length,
@@ -146,13 +155,15 @@ export function byDesigner(pieces: ReportPiece[]): { designer: string; location:
     .sort((a, b) => (b.agg.overall.pct ?? -1) - (a.agg.overall.pct ?? -1) || a.designer.localeCompare(b.designer));
 }
 
-/** The rubric lines a frame lost points on, for the drill-down. */
+/** The rubric lines a frame lost points on (on its own rubric), for the drill-down. */
 export function missedLines(p: ReportPiece): { section: string; text: string; score: number; note: string | null }[] {
-  return RUBRIC.flatMap(s => s.criteria
+  return rubricFor(p.rubricVersion).sections.flatMap(s => s.criteria
     .filter(c => (p.scores[c.key] ?? 0) < 1)
     .map(c => ({ section: s.title, text: c.text, score: p.scores[c.key] ?? 0, note: p.criterionNotes[c.key] ?? null })));
 }
 
-export function pieceScore(p: ReportPiece): number {
-  return RUBRIC.reduce((t, s) => t + s.criteria.reduce((u, c) => u + (p.scores[c.key] ?? 0), 0), 0);
+/** A frame's points out of its own rubric's maximum. */
+export function pieceScore(p: ReportPiece): { earned: number; max: number; label: string; current: boolean } {
+  const rubric = rubricFor(p.rubricVersion);
+  return { earned: pieceTotal(p.scores, p.rubricVersion), max: rubric.max, label: rubric.label, current: isCurrentRubric(p) };
 }

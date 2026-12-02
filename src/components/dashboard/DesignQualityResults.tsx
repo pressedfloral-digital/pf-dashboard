@@ -133,7 +133,8 @@ function ControlLabel({ children }: { children: React.ReactNode }) {
 
 // Single score cell — the KpiCell of this page.
 function ScoreCell({ score, frames, heatShaded = false }: { score: ScoreAgg; frames: number; heatShaded?: boolean }) {
-  if (!frames) return <span className="text-slate-300 text-sm">—</span>;
+  // possible is 0 for a category when every frame was on the 20-point rubric.
+  if (!frames || !score.possible) return <span className="text-slate-300 text-sm">—</span>;
   return (
     <div className="space-y-0.5">
       <div className="text-lg font-semibold tabular-nums text-slate-800">{fmtPct(score.pct)}</div>
@@ -349,7 +350,7 @@ function DesignerDrilldown({ designer, pieces, onClose }: { designer: string; pi
       <ul className="divide-y divide-slate-100">
         {frames.map(p => {
           const missed = missedLines(p);
-          const score = pieceScore(p);
+          const { earned, max, label, current } = pieceScore(p);
           return (
             <li key={p.id} className="px-5 py-4 space-y-2">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -359,8 +360,9 @@ function DesignerDrilldown({ designer, pieces, onClose }: { designer: string; pi
                   <span className="ml-2 text-xs text-slate-400">W/C {fmtWeek(p.weekOf)}</span>
                 </div>
                 <div className="text-sm tabular-nums">
-                  <span className="font-semibold text-slate-800">{fmtPts(score)} / {RUBRIC_MAX}</span>
-                  <span className="ml-1 text-slate-400">({((score / RUBRIC_MAX) * 100).toFixed(1)}%)</span>
+                  {!current && <span className="mr-2 rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-500">{label}</span>}
+                  <span className="font-semibold text-slate-800">{fmtPts(earned)} / {max}</span>
+                  <span className="ml-1 text-slate-400">({((earned / max) * 100).toFixed(1)}%)</span>
                   <span className="ml-3 text-xs text-slate-400">{fmtTime(p.seconds || null)}{p.gradedBy ? ` · ${p.gradedBy}` : ''}</span>
                 </div>
               </div>
@@ -539,6 +541,7 @@ export default function DesignQualityResults() {
       <div className="text-xs text-slate-400 border-t border-slate-100 pt-4 space-y-1">
         <p><strong>Quality score</strong> = points earned ÷ points possible across every graded frame in the period. Each frame is scored on the {RUBRIC_MAX}-point rubric, 0 / ½ / 1 per line. Higher is better.</p>
         <p><strong>Category</strong> columns use the same math on just that section&apos;s lines ({SECTION_TITLES.map(t => `${t} ${sectionSize(t)}`).join(', ')} pts).</p>
+        <p>Weeks before W/C Nov 23, 2026 were imported from the weekly Google Sheets. A few of those frames were graded on the trial 20-point rubric: they count in <strong>Overall</strong> as their score × 23/20, the same way the sheets did, but not in the category columns, whose sections differ.</p>
         <p>Frames count toward the period their graded week starts in. Only frames marked <strong>graded</strong> count, and designers skipped for a week are left out.</p>
         <p><strong>Avg time to grade</strong> = time the grader had each frame open, averaged per frame.</p>
         {(breakdown === 'designer' || !isRolling(timeWindow)) && (

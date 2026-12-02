@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  RUBRIC, RUBRIC_KEYS, RUBRIC_MAX, MAX_PIECES, pieceTotal, scoredCount, type CriterionScore,
+  RUBRIC_MAX, MAX_PIECES, pieceTotal, pieceTotal23, rubricFor, scoredCount, type CriterionScore,
 } from '@/lib/designQualityRubric';
 import DesignQualityResults from './DesignQualityResults';
 
@@ -23,6 +23,7 @@ interface Piece {
   completed_at: string | null;
   graded_by_name: string | null;
   other_designers?: string[];
+  rubric_version?: string;
 }
 
 interface Designer {
@@ -403,9 +404,10 @@ function DesignerDetail({
     }));
   };
 
-  const totals = designer.pieces.map(p => pieceTotal(p.scores));
+  const totals = designer.pieces.map(p => pieceTotal(p.scores, p.rubric_version));
   const graded = designer.pieces.filter(isPieceDone);
-  const avg = graded.length ? graded.reduce((s, p) => s + pieceTotal(p.scores), 0) / graded.length : null;
+  // Out of 23, scaling any imported 20-point frame the way the sheets did.
+  const avg = graded.length ? graded.reduce((s, p) => s + pieceTotal23(p.scores, p.rubric_version), 0) / graded.length : null;
 
   return (
     <div className="space-y-5">
@@ -467,7 +469,7 @@ function DesignerDetail({
           >
             Piece {i + 1} · #{p.order_num}
             <span className={`ml-2 text-xs ${isPieceDone(p) ? 'text-emerald-600' : 'text-slate-400'}`}>
-              {isPieceDone(p) ? `✓ ${scoreLabelTotal(totals[i])}` : `${scoredCount(p.scores)}/${RUBRIC_MAX}`}
+              {isPieceDone(p) ? `✓ ${scoreLabelTotal(totals[i])}` : `${scoredCount(p.scores, p.rubric_version)}/${rubricFor(p.rubric_version).max}`}
             </span>
           </button>
         ))}
@@ -602,14 +604,16 @@ function PieceEditor({
     queueNote({ criterionKey: key, text });
   };
 
-  const total = pieceTotal(local.scores);
-  const scored = scoredCount(local.scores);
-  const allScored = scored === RUBRIC_MAX;
+  // Imported frames may be on the trial 20-point rubric; new ones are 23-point.
+  const rubric = rubricFor(local.rubric_version);
+  const total = pieceTotal(local.scores, local.rubric_version);
+  const scored = scoredCount(local.scores, local.rubric_version);
+  const allScored = scored === rubric.max;
   const hasGrades = scored > 0 || !!local.completed_at;
   const done = !!local.completed_at;
 
   const markAllFull = () => {
-    const unscored = RUBRIC_KEYS.filter(k => local.scores[k] === undefined);
+    const unscored = rubric.keys.filter(k => local.scores[k] === undefined);
     if (!unscored.length) return;
     const patch = Object.fromEntries(unscored.map(k => [k, 1]));
     const updated = { ...local, scores: { ...local.scores, ...patch } };
@@ -643,9 +647,11 @@ function PieceEditor({
           >↻ Wrong frame? Pick another</button>
           <div className="text-right">
             <div className="text-2xl font-semibold text-slate-900">
-              {scoreLabelTotal(total)}<span className="text-base font-normal text-slate-400"> / {RUBRIC_MAX}</span>
+              {scoreLabelTotal(total)}<span className="text-base font-normal text-slate-400"> / {rubric.max}</span>
             </div>
-            <div className="text-xs text-slate-500">{scored} of {RUBRIC_MAX} scored · {fmtDuration(local.seconds_spent)} spent</div>
+            <div className="text-xs text-slate-500">
+              {rubric.max !== RUBRIC_MAX && <>{rubric.label} · </>}{scored} of {rubric.max} scored · {fmtDuration(local.seconds_spent)} spent
+            </div>
           </div>
         </div>
       </div>
@@ -660,14 +666,14 @@ function PieceEditor({
 
       <div className="flex items-center justify-between text-xs text-slate-500">
         <span>Click a score to set it, click it again to clear it. Changes save automatically.</span>
-        {!done && scored < RUBRIC_MAX && (
+        {!done && scored < rubric.max && (
           <button onClick={markAllFull} disabled={disabled} className="text-indigo-600 hover:text-indigo-800 font-medium">
             Give full points to every unscored line
           </button>
         )}
       </div>
 
-      {RUBRIC.map(section => {
+      {rubric.sections.map(section => {
         const sectionScore = section.criteria.reduce((s, c) => s + (local.scores[c.key] ?? 0), 0);
         return (
           <section key={section.title} className="rounded-lg border border-slate-200 bg-white">
@@ -762,7 +768,7 @@ function PieceEditor({
             disabled={disabled || !allScored || saving}
             title={allScored ? undefined : 'Score every line first'}
             className="px-4 py-2 rounded-md bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700 disabled:opacity-50"
-          >Mark graded · {scoreLabelTotal(total)} / {RUBRIC_MAX}</button>
+          >Mark graded · {scoreLabelTotal(total)} / {rubric.max}</button>
         )}
       </div>
     </div>

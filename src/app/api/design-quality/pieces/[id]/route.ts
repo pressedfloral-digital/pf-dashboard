@@ -1,9 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
 import { requireGrader, fillPieces, isGraded, type DesignerRow, type PieceRow, errorMessage } from '@/lib/designQuality';
-import { RUBRIC_KEYS, isValidScore } from '@/lib/designQualityRubric';
-
-const KEYS = new Set(RUBRIC_KEYS);
+import { isStoredScore, isValidScore, rubricFor } from '@/lib/designQualityRubric';
 
 async function loadPiece(id: number): Promise<PieceRow | null> {
   const { data, error } = await supabase.from('design_quality_pieces').select('*').eq('id', id).maybeSingle();
@@ -34,6 +32,10 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
   try {
     const piece = await loadPiece(id);
     if (!piece) return NextResponse.json({ error: 'Not found' }, { status: 404 });
+    // Lines belong to the rubric the frame is graded on (imported frames may
+    // be on the trial 20-point one).
+    const rubric = rubricFor(piece.rubric_version);
+    const KEYS = new Set(rubric.keys);
 
     const scores = { ...(piece.scores ?? {}) };
     for (const [k, v] of Object.entries(body.scores ?? {})) {
@@ -64,7 +66,8 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
       update.seconds_spent = piece.seconds_spent + Math.min(Math.round(body.addSeconds), 7200);
     }
     if (body.complete === true) {
-      const missing = RUBRIC_KEYS.filter(k => !isValidScore(scores[k]));
+      // Imported grades can hold a ¾ point, so any stored 0–1 value counts as scored.
+      const missing = rubric.keys.filter(k => !isStoredScore(scores[k]));
       if (missing.length) {
         return NextResponse.json({ error: `Score every line before marking graded (${missing.length} left)` }, { status: 400 });
       }

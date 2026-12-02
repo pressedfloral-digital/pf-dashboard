@@ -25,10 +25,10 @@ export async function GET() {
       fetchAllRows<{
         id: number; designer_id: number; week_of: string; order_num: string; variant_title: string | null;
         scores: Record<string, number>; criterion_notes: Record<string, string>; notes: string | null;
-        seconds_spent: number; graded_by_name: string | null;
+        seconds_spent: number; graded_by_name: string | null; rubric_version: string;
       }>((from, to) =>
         supabase.from('design_quality_pieces')
-          .select('id, designer_id, week_of, order_num, variant_title, scores, criterion_notes, notes, seconds_spent, graded_by_name')
+          .select('id, designer_id, week_of, order_num, variant_title, scores, criterion_notes, notes, seconds_spent, graded_by_name, rubric_version')
           .gte('week_of', since)
           .not('completed_at', 'is', null)
           .order('id')
@@ -52,6 +52,7 @@ export async function GET() {
         notes: p.notes,
         seconds: p.seconds_spent ?? 0,
         gradedBy: p.graded_by_name,
+        rubricVersion: p.rubric_version,
       });
     }
     const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Denver' });
