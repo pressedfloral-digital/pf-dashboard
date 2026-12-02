@@ -27,6 +27,9 @@ export interface Permissions {
   canViewScorecards: boolean;
   isUserRole: boolean;
   isViewerRole: boolean;
+  /** In-progress Preview tab. Allowlisted by Clerk user ID, not role —
+   *  added by the routes via src/lib/previewAccess.ts, not derivePermissions. */
+  canViewPreview?: boolean;
 }
 
 export function derivePermissions(profile: { role: string | null; location: string | null }): Permissions {

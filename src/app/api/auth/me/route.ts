@@ -3,6 +3,7 @@ import { createClient } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
 import { errorMessage } from "@/lib/errorMessage";
 import { derivePermissions } from "@/lib/permissions";
+import { canViewPreview } from "@/lib/previewAccess";
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -32,7 +33,7 @@ export async function GET() {
     return NextResponse.json({ error: "No profile found" }, { status: 403 });
   }
 
-  const permissions = derivePermissions(profile);
+  const permissions = { ...derivePermissions(profile), canViewPreview: canViewPreview(userId) };
 
   return NextResponse.json({ profile, permissions });
 }
