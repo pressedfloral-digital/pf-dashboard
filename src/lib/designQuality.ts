@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server';
 import { auth } from '@clerk/nextjs/server';
 import { supabase } from '@/lib/supabase';
 import type { QualifyingFrame } from '@/lib/designQualitySelection';
+import type { Markup } from '@/lib/designQualityMarkup';
 import { choosePicks, withoutRepeats } from '@/lib/designQualityPick';
 
 // Design Quality grades are visible to, and entered by, admins, general
@@ -33,6 +34,9 @@ export async function requireGrader(): Promise<Grader | NextResponse> {
 /** Error text for the API response — plain English when the tables aren't set up yet. */
 export function errorMessage(e: unknown): string {
   const msg = String((e as { message?: string })?.message ?? e);
+  if (/markup/.test(msg) && /schema cache|does not exist/.test(msg)) {
+    return 'Photo markup can’t be saved yet — run supabase/migrations/20261203000000_design_quality_photo_markup.sql in Supabase first.';
+  }
   if (/design_quality_(designers|pieces)/.test(msg) && /schema cache|does not exist/.test(msg)) {
     return 'Design Quality isn’t set up in the database yet — run supabase/migrations/20261124000000_design_quality_grading.sql in Supabase first.';
   }
@@ -68,10 +72,12 @@ export interface PieceRow {
   completed_at: string | null;
   graded_by_name: string | null;
   updated_at: string;
+  markup?: Markup | null;
 }
 
-export function isGraded(p: Pick<PieceRow, 'completed_at' | 'scores'>): boolean {
-  return !!p.completed_at || Object.keys(p.scores ?? {}).length > 0;
+/** True when there's grading work on the frame that a swap would throw away. */
+export function isGraded(p: Pick<PieceRow, 'completed_at' | 'scores' | 'markup'>): boolean {
+  return !!p.completed_at || Object.keys(p.scores ?? {}).length > 0 || !!p.markup;
 }
 
 /**

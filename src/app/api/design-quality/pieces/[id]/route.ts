@@ -2,8 +2,22 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
 import { requireGrader, eligibleFrames, fillPieces, isGraded, type DesignerRow, type PieceRow, errorMessage } from '@/lib/designQuality';
 import { RUBRIC_KEYS, isValidScore } from '@/lib/designQualityRubric';
+import { cleanMarkup } from '@/lib/designQualityMarkup';
 
 const KEYS = new Set(RUBRIC_KEYS);
+
+// GET /api/design-quality/pieces/:id — just the photo markup, for Results.
+export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
+  const grader = await requireGrader();
+  if (grader instanceof NextResponse) return grader;
+  try {
+    const piece = await loadPiece(Number((await ctx.params).id));
+    if (!piece) return NextResponse.json({ error: 'Not found' }, { status: 404 });
+    return NextResponse.json({ markup: piece.markup ?? null });
+  } catch (e) {
+    return NextResponse.json({ error: errorMessage(e) }, { status: 500 });
+  }
+}
 
 async function loadPiece(id: number): Promise<PieceRow | null> {
   const { data, error } = await supabase.from('design_quality_pieces').select('*').eq('id', id).maybeSingle();
@@ -12,7 +26,7 @@ async function loadPiece(id: number): Promise<PieceRow | null> {
 }
 
 // PATCH /api/design-quality/pieces/:id
-// Body (all optional): { scores, criterionNotes, notes, addSeconds, complete }
+// Body (all optional): { scores, criterionNotes, notes, markup, addSeconds, complete }
 //   scores:         { criterionKey: 0 | 0.5 | 1 | null }  (null clears a score)
 //   criterionNotes: { criterionKey: string }
 //   complete:       true marks graded (every criterion must be scored), false reopens
@@ -26,6 +40,7 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
     scores?: Record<string, number | null>;
     criterionNotes?: Record<string, string>;
     notes?: string | null;
+    markup?: unknown;
     addSeconds?: number;
     complete?: boolean;
   } | null;
@@ -58,6 +73,7 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
       graded_by: grader.userId,
       graded_by_name: grader.name,
     };
+    if (body.markup !== undefined) update.markup = cleanMarkup(body.markup);
     if (body.notes !== undefined) update.notes = body.notes ? String(body.notes).slice(0, 8000) : null;
     if (typeof body.addSeconds === 'number' && body.addSeconds > 0) {
       // Cap a single save at 2h so a tab left open overnight doesn't skew time-to-grade.
