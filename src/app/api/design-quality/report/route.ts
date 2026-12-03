@@ -33,13 +33,13 @@ export async function GET() {
           .not('completed_at', 'is', null)
           .order('id')
           .range(from, to)),
-      // Which frames have photo markup (the drawings load when opened). Empty
+      // Which frames have a saved annotated version (it loads when opened). Empty
       // rather than an error if the markup column isn't there yet.
       fetchAllRows<{ id: number }>((from, to) =>
         supabase.from('design_quality_pieces')
           .select('id')
           .gte('week_of', since)
-          .not('markup', 'is', null)
+          .not('markup->>saved', 'is', null)
           .order('id')
           .range(from, to)).catch(() => [] as { id: number }[]),
     ]);

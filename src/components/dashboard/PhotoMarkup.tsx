@@ -7,7 +7,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUpRight, Circle, Eraser, Eye, EyeOff, Hand, Pencil, RotateCw, Trash2, Type, Undo2, ZoomIn, ZoomOut } from 'lucide-react';
 import {
   MARKUP_COLORS, MAX_TEXT, UNITS, templateTransform, wrapText,
-  type Markup, type MarkupItem, type TemplatePlacement,
+  type Annotations, type Markup, type MarkupItem, type TemplatePlacement,
 } from '@/lib/designQualityMarkup';
 
 type Tool = 'move' | 'pen' | 'arrow' | 'circle' | 'text' | 'erase' | 'template';
@@ -36,9 +36,11 @@ type Drag =
   | { kind: 'text' }
   | { kind: 'template'; from: Point; start: TemplatePlacement; corner: string | null; now: TemplatePlacement };
 
-export default function PhotoMarkup({ pieceId, value, onChange }: {
+export default function PhotoMarkup({ pieceId, value, onChange, original = false }: {
   pieceId: number;
-  value: Markup | null | undefined;
+  value: Annotations | null | undefined;
+  /** Show just the photo, with nothing over it. */
+  original?: boolean;
   onChange?: (markup: Markup | null) => void;
 }) {
   const editable = !!onChange;
@@ -224,14 +226,14 @@ export default function PhotoMarkup({ pieceId, value, onChange }: {
         )}
         <span className="ml-auto flex items-center gap-1.5">
           {/* Always there, so the photo doesn't move when the first mark is made. */}
-          <button type="button" title={showMarkup ? 'Hide markup' : 'Show markup'} aria-label={showMarkup ? 'Hide markup' : 'Show markup'} disabled={!items.length}
+          <button type="button" title={showMarkup ? 'Hide markup' : 'Show markup'} aria-label={showMarkup ? 'Hide markup' : 'Show markup'} disabled={!items.length || original}
             onClick={() => setShowMarkup(v => !v)} className={`${BTN} ${OFF}`}>{showMarkup ? <EyeOff size={15} /> : <Eye size={15} />}</button>
           <button type="button" title="Zoom out" aria-label="Zoom out" disabled={zoom === ZOOMS[0]} onClick={() => changeZoom(-1)} className={`${BTN} ${OFF}`}><ZoomOut size={15} /></button>
           <button type="button" title="Zoom in" aria-label="Zoom in" disabled={zoom === ZOOMS[ZOOMS.length - 1]} onClick={() => changeZoom(1)} className={`${BTN} ${OFF}`}><ZoomIn size={15} /></button>
         </span>
       </div>
 
-      {((editable && templates.length > 0) || (template && templateUrl)) && (
+      {!original && ((editable && templates.length > 0) || (template && templateUrl)) && (
         <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
           {editable && (
             <select aria-label="Template" value={template?.file ?? ''} disabled={!ratio} onChange={e => chooseTemplate(e.target.value)}
@@ -291,8 +293,8 @@ export default function PhotoMarkup({ pieceId, value, onChange }: {
                 onPointerUp={onUp}
                 onPointerCancel={onCancel}
               >
-                {template?.on && templateUrl && <TemplateImage placement={template} url={templateUrl} />}
-                {showMarkup && items.map((item, i) => (
+                {!original && template?.on && templateUrl && <TemplateImage placement={template} url={templateUrl} />}
+                {!original && showMarkup && items.map((item, i) => (
                   <g key={i} style={{ pointerEvents: tool === 'erase' ? 'all' : 'none', cursor: 'pointer' }}
                     onPointerDown={tool === 'erase' ? () => commitItems(items.filter((_, n) => n !== i)) : undefined}>
                     <Shape item={item} />

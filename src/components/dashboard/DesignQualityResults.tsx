@@ -12,7 +12,7 @@ import {
   type Period, type QualityAgg, type ReportLocation, type ReportPiece, type ReportWindowType, type ScoreAgg,
 } from '@/lib/designQualityReport';
 import { RUBRIC, RUBRIC_MAX } from '@/lib/designQualityRubric';
-import type { Markup } from '@/lib/designQualityMarkup';
+import type { Annotations } from '@/lib/designQualityMarkup';
 import PhotoMarkup from './PhotoMarkup';
 
 type Breakdown = 'category' | 'designer';
@@ -330,19 +330,21 @@ function DesignerByPeriodTable({ periods, pieces, showLocation, selected, onSele
   );
 }
 
-// The frame's photo with the grader's markup, loaded when opened.
+// The frame's photo, loaded when opened: the annotated version the grader saved
+// (markup and template) or the original.
 function FramePhoto({ piece }: { piece: ReportPiece }) {
   const [open, setOpen] = useState(false);
-  const [markup, setMarkup] = useState<Markup | null | undefined>(undefined);
+  const [annotated, setAnnotated] = useState<Annotations | null | undefined>(undefined);
+  const [original, setOriginal] = useState(false);
   const [error, setError] = useState(false);
   const toggle = async () => {
     setOpen(!open);
-    if (open || markup !== undefined) return;
+    if (open || annotated !== undefined) return;
     setError(false);
     try {
       const res = await fetch(`/api/design-quality/pieces/${piece.id}`);
       if (!res.ok) throw new Error();
-      setMarkup((await res.json()).markup);
+      setAnnotated((await res.json()).annotated);
     } catch {
       setError(true);
     }
@@ -350,10 +352,17 @@ function FramePhoto({ piece }: { piece: ReportPiece }) {
   return (
     <div className="space-y-2">
       <button onClick={toggle} className="text-xs font-medium text-indigo-600 hover:text-indigo-800">
-        {open ? 'Hide photo' : piece.hasMarkup ? 'View marked-up photo' : 'View photo'}
+        {open ? 'Hide photo' : piece.hasMarkup ? 'View annotated photo' : 'View photo'}
       </button>
       {open && error && <div className="text-xs text-rose-600">The photo couldn&apos;t be loaded. Hide it and try again.</div>}
-      {open && markup !== undefined && <div className="max-w-3xl"><PhotoMarkup pieceId={piece.id} value={markup} /></div>}
+      {open && annotated !== undefined && (
+        <div className="max-w-3xl space-y-2">
+          {annotated
+            ? <TabBar tabs={[{ id: 'annotated', label: 'Annotated' }, { id: 'original', label: 'Original' }]} active={original ? 'original' : 'annotated'} onChange={id => setOriginal(id === 'original')} />
+            : <div className="text-xs text-slate-400">No annotated version was saved for this frame.</div>}
+          <PhotoMarkup pieceId={piece.id} value={annotated} original={original} />
+        </div>
+      )}
     </div>
   );
 }

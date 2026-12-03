@@ -6,14 +6,14 @@ import { cleanMarkup } from '@/lib/designQualityMarkup';
 
 const KEYS = new Set(RUBRIC_KEYS);
 
-// GET /api/design-quality/pieces/:id — just the photo markup, for Results.
+// GET /api/design-quality/pieces/:id — the saved annotated version, for Results.
 export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   const grader = await requireGrader();
   if (grader instanceof NextResponse) return grader;
   try {
     const piece = await loadPiece(Number((await ctx.params).id));
     if (!piece) return NextResponse.json({ error: 'Not found' }, { status: 404 });
-    return NextResponse.json({ markup: piece.markup ?? null });
+    return NextResponse.json({ annotated: piece.markup?.saved ?? null });
   } catch (e) {
     return NextResponse.json({ error: errorMessage(e) }, { status: 500 });
   }
