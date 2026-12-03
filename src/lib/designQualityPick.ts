@@ -17,6 +17,12 @@ export function shuffle<T>(items: T[], rand: (n: number) => number = randomInt):
   return pool;
 }
 
+/** Drops frames whose order was already picked in another week. */
+export function withoutRepeats<T extends PickCandidate>(candidates: T[], ordersPickedElsewhere: Iterable<string>): T[] {
+  const used = new Set(ordersPickedElsewhere);
+  return candidates.filter(f => !used.has(f.orderNum));
+}
+
 /**
  * Picks `need` random frames a designer doesn't already have picked, best
  * first:

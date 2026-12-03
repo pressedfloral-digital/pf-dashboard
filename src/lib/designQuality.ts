@@ -3,7 +3,7 @@ import { NextResponse } from 'next/server';
 import { auth } from '@clerk/nextjs/server';
 import { supabase } from '@/lib/supabase';
 import type { QualifyingFrame } from '@/lib/designQualitySelection';
-import { choosePicks } from '@/lib/designQualityPick';
+import { choosePicks, withoutRepeats } from '@/lib/designQualityPick';
 
 // Design Quality grades are visible to, and entered by, admins, general
 // managers and managers. Designers ('user' role) and viewers never see them.
@@ -75,6 +75,24 @@ export function isGraded(p: Pick<PieceRow, 'completed_at' | 'scores'>): boolean 
 }
 
 /**
+ * A designer's candidate frames, minus any order already picked in another
+ * week, so nothing is graded twice. Matched by order number because that's
+ * all the imported Google Sheet grades recorded, and some of those sit in an
+ * earlier week than the frame's first No Response date.
+ */
+export async function eligibleFrames(designer: Pick<DesignerRow, 'week_of' | 'candidate_frames'>): Promise<QualifyingFrame[]> {
+  const orders = [...new Set(designer.candidate_frames.map(f => f.orderNum))];
+  if (!orders.length) return [];
+  const { data, error } = await supabase
+    .from('design_quality_pieces')
+    .select('order_num')
+    .in('order_num', orders)
+    .neq('week_of', designer.week_of);
+  if (error) throw error;
+  return withoutRepeats(designer.candidate_frames, (data ?? []).map(r => r.order_num as string));
+}
+
+/**
  * Brings a designer's picked pieces up to target_count by drawing random,
  * not-yet-picked frames from their candidates (preferring orders not already
  * picked — see choosePicks) into the lowest free slots.
@@ -84,7 +102,7 @@ export async function fillPieces(designer: DesignerRow, existing: PieceRow[]): P
   const need = designer.target_count - existing.length;
   if (need <= 0) return 0;
   const picks = choosePicks(
-    designer.candidate_frames,
+    await eligibleFrames(designer),
     existing.map(p => ({ orderNum: p.order_num, orderProductUuid: p.order_product_uuid })),
     need,
   );

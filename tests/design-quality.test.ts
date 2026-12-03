@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { RUBRIC, RUBRIC_KEYS, RUBRIC_MAX, piecesForHours, pieceTotal } from '../src/lib/designQualityRubric.ts';
-import { choosePicks } from '../src/lib/designQualityPick.ts';
+import { choosePicks, withoutRepeats } from '../src/lib/designQualityPick.ts';
 import { aggregate, byDesigner, forLocation, missedLines, periodsFor, type ReportPiece } from '../src/lib/designQualityReport.ts';
 
 const full = Object.fromEntries(RUBRIC_KEYS.map(k => [k, 1]));
@@ -118,4 +118,14 @@ test('frames another designer also uploaded to are picked only as a last resort'
   // A clean frame from an already-picked order still beats a shared frame from a new one.
   const picks = choosePicks([shared, f('200', 'b2')], [f('200', 'b')], 1);
   assert.equal(picks[0].orderProductUuid, 'b2');
+});
+
+test('an order picked in another week is never picked again', () => {
+  const f = (orderNum: string, orderProductUuid: string) => ({ orderNum, orderProductUuid });
+  const candidates = [f('100', 'a'), f('200', 'b'), f('300', 'c')];
+  const eligible = withoutRepeats(candidates, ['200']);
+  assert.deepEqual(eligible.map(x => x.orderNum), ['100', '300']);
+  // Even when more frames are needed than are left.
+  assert.equal(choosePicks(eligible, [], 3).length, 2);
+  assert.deepEqual(withoutRepeats(candidates, []), candidates);
 });

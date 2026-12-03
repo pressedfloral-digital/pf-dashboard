@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
-import { requireGrader, fillPieces, isGraded, type DesignerRow, type PieceRow, errorMessage } from '@/lib/designQuality';
+import { requireGrader, eligibleFrames, fillPieces, isGraded, type DesignerRow, type PieceRow, errorMessage } from '@/lib/designQuality';
 import { RUBRIC_KEYS, isValidScore } from '@/lib/designQualityRubric';
 
 const KEYS = new Set(RUBRIC_KEYS);
@@ -109,8 +109,9 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     const d = designer as DesignerRow;
     const others = (siblings as PieceRow[]).filter(p => p.id !== id);
     const taken = new Set([...others.map(p => p.order_product_uuid), piece.order_product_uuid]);
-    if (!d.candidate_frames.some(f => !taken.has(f.orderProductUuid))) {
-      return NextResponse.json({ error: 'No other frames from this designer that week to pick from.' }, { status: 400 });
+    // Checked before the old pick is deleted, so a swap can't leave a gap.
+    if (!(await eligibleFrames(d)).some(f => !taken.has(f.orderProductUuid))) {
+      return NextResponse.json({ error: 'No other frames from this designer that week to pick from (frames already picked in another week don’t count).' }, { status: 400 });
     }
 
     // Delete the old pick, then fill the freed slot — fillPieces never
