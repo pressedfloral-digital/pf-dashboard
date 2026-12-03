@@ -7,9 +7,10 @@
  */
 export const UNITS = 1000;
 
+// c is a MARKUP_COLORS value; w is a PEN_SIZES width, left out when it's the usual one.
 export type MarkupItem =
-  | { t: 'pen'; c: string; p: number[] } // x, y, x, y, …
-  | { t: 'arrow' | 'circle'; c: string; x1: number; y1: number; x2: number; y2: number }
+  | { t: 'pen'; c: string; w?: number; p: number[] } // x, y, x, y, …
+  | { t: 'arrow' | 'circle'; c: string; w?: number; x1: number; y1: number; x2: number; y2: number }
   | { t: 'text'; c: string; x: number; y: number; s: string };
 
 export interface TemplatePlacement {
@@ -33,7 +34,24 @@ export interface Markup extends Annotations {
   saved?: Annotations;
 }
 
-export const MARKUP_COLORS = ['#e11d48', '#2563eb', '#111827'];
+/** Not a real colour: drawn as a sparkly gold pattern. */
+export const GLITTER = 'glitter';
+export const MARKUP_COLORS = [
+  { value: '#e11d48', label: 'Red' },
+  { value: '#f472b6', label: 'Pink' },
+  { value: '#9333ea', label: 'Purple' },
+  { value: '#2563eb', label: 'Blue' },
+  { value: '#16a34a', label: 'Green' },
+  { value: '#111827', label: 'Black' },
+  { value: GLITTER, label: 'Glitter' },
+];
+export const PEN_SIZES = [
+  { value: 3, label: 'Thin' },
+  { value: 6, label: 'Medium' },
+  { value: 12, label: 'Thick' },
+  { value: 20, label: 'Extra thick' },
+];
+export const DEFAULT_PEN = 6;
 const MAX_ITEMS = 400;
 const MAX_PEN_NUMBERS = 6000;
 export const MAX_TEXT = 200;
@@ -44,14 +62,16 @@ const num = (v: unknown): number | null =>
 function cleanItem(raw: unknown): MarkupItem | null {
   if (!raw || typeof raw !== 'object') return null;
   const i = raw as Record<string, unknown>;
-  const c = MARKUP_COLORS.includes(i.c as string) ? (i.c as string) : MARKUP_COLORS[0];
+  const c = (MARKUP_COLORS.find(m => m.value === i.c) ?? MARKUP_COLORS[0]).value;
+  const size = PEN_SIZES.find(s => s.value === i.w)?.value ?? DEFAULT_PEN;
+  const w = size === DEFAULT_PEN ? {} : { w: size };
   if (i.t === 'pen' && Array.isArray(i.p)) {
     const p = i.p.slice(0, MAX_PEN_NUMBERS).map(num);
-    return p.length >= 4 && p.length % 2 === 0 && !p.includes(null) ? { t: 'pen', c, p: p as number[] } : null;
+    return p.length >= 4 && p.length % 2 === 0 && !p.includes(null) ? { t: 'pen', c, ...w, p: p as number[] } : null;
   }
   if (i.t === 'arrow' || i.t === 'circle') {
     const [x1, y1, x2, y2] = [num(i.x1), num(i.y1), num(i.x2), num(i.y2)];
-    return x1 === null || y1 === null || x2 === null || y2 === null ? null : { t: i.t, c, x1, y1, x2, y2 };
+    return x1 === null || y1 === null || x2 === null || y2 === null ? null : { t: i.t, c, ...w, x1, y1, x2, y2 };
   }
   if (i.t === 'text') {
     const [x, y, s] = [num(i.x), num(i.y), String(i.s ?? '').trim().slice(0, MAX_TEXT)];

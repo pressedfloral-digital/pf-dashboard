@@ -155,6 +155,13 @@ test('photo markup: keeps valid shapes, drops junk, empty means none', () => {
     { transform: 'translate(110 20) rotate(90)', width: 50, height: 100 });
 });
 
+test('photo markup: line sizes and glitter; older markup is unchanged', () => {
+  const line = { t: 'arrow', c: 'glitter', x1: 0, y1: 0, x2: 9, y2: 9 };
+  const items = (...i: object[]) => cleanMarkup({ items: i, template: null })?.items;
+  assert.deepEqual(items({ ...line, w: 12 }), [{ ...line, w: 12 }]);
+  assert.deepEqual(items(line, { ...line, w: 6 }, { ...line, w: 999 }), [line, line, line]); // medium is the default
+});
+
 test('saved annotated version: includes the template, and spots later edits', () => {
   const work: Markup = {
     v: 1,

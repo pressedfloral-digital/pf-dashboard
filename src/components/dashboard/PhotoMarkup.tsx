@@ -3,10 +3,10 @@
 // A frame's design photo with zoom, drawing tools and a see-through template.
 // Editable when onChange is passed (Grading); otherwise view-only (Results).
 
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUpRight, Circle, Eraser, Eye, EyeOff, Hand, Pencil, RotateCw, Trash2, Type, Undo2, ZoomIn, ZoomOut } from 'lucide-react';
 import {
-  MARKUP_COLORS, MAX_TEXT, UNITS, templateTransform, wrapText,
+  DEFAULT_PEN, GLITTER, MARKUP_COLORS, MAX_TEXT, PEN_SIZES, UNITS, templateTransform, wrapText,
   type Annotations, type Markup, type MarkupItem, type TemplatePlacement,
 } from '@/lib/designQualityMarkup';
 
@@ -52,11 +52,13 @@ export default function PhotoMarkup({ pieceId, value, onChange, original = false
   const [history, setHistory] = useState<MarkupItem[][]>([]);
   const [templates, setTemplates] = useState<DesignTemplate[]>([]);
   const [tool, setTool] = useState<Tool>('move');
-  const [color, setColor] = useState(MARKUP_COLORS[0]);
+  const [color, setColor] = useState(MARKUP_COLORS[0].value);
+  const [size, setSize] = useState(DEFAULT_PEN);
   const [zoom, setZoom] = useState(1);
   const [showMarkup, setShowMarkup] = useState(true);
   const [draft, setDraft] = useState<MarkupItem | null>(null);
   const [textAt, setTextAt] = useState<Point | null>(null);
+  const glitterId = useId();
   const svgRef = useRef<SVGSVGElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const drag = useRef<Drag | null>(null);
@@ -128,9 +130,9 @@ export default function PhotoMarkup({ pieceId, value, onChange, original = false
     } else if (tool === 'text') {
       drag.current = { kind: 'text' };
     } else if (tool === 'pen') {
-      drag.current = { kind: 'draw', item: { t: 'pen', c: color, p: [p.x, p.y] } };
+      drag.current = { kind: 'draw', item: { t: 'pen', c: color, w: size, p: [p.x, p.y] } };
     } else if (tool === 'arrow' || tool === 'circle') {
-      drag.current = { kind: 'draw', item: { t: tool, c: color, x1: p.x, y1: p.y, x2: p.x, y2: p.y } };
+      drag.current = { kind: 'draw', item: { t: tool, c: color, w: size, x1: p.x, y1: p.y, x2: p.x, y2: p.y } };
     } else return;
     e.currentTarget.setPointerCapture(e.pointerId);
   };
@@ -213,12 +215,6 @@ export default function PhotoMarkup({ pieceId, value, onChange, original = false
                 <Icon size={15} />
               </button>
             ))}
-            <span className="mx-1 flex gap-1">
-              {MARKUP_COLORS.map((c, i) => (
-                <button key={c} type="button" onClick={() => setColor(c)} aria-label={['Red', 'Blue', 'Black'][i]} aria-pressed={color === c}
-                  className={`h-5 w-5 rounded-full border-2 ${color === c ? 'border-slate-400 ring-2 ring-slate-300' : 'border-white'}`} style={{ backgroundColor: c }} />
-              ))}
-            </span>
             <button type="button" title="Undo" aria-label="Undo" disabled={!history.length} onClick={undo} className={`${BTN} ${OFF}`}><Undo2 size={15} /></button>
             <button type="button" title="Clear all markup" aria-label="Clear all markup" disabled={!items.length}
               onClick={() => { if (confirm('Clear everything drawn on this photo?')) commitItems([]); }} className={`${BTN} ${OFF}`}><Trash2 size={15} /></button>
@@ -232,6 +228,28 @@ export default function PhotoMarkup({ pieceId, value, onChange, original = false
           <button type="button" title="Zoom in" aria-label="Zoom in" disabled={zoom === ZOOMS[ZOOMS.length - 1]} onClick={() => changeZoom(1)} className={`${BTN} ${OFF}`}><ZoomIn size={15} /></button>
         </span>
       </div>
+
+      {editable && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          <span className="flex gap-1">
+            {MARKUP_COLORS.map(({ value: c, label }) => (
+              <button key={c} type="button" onClick={() => setColor(c)} title={label} aria-label={label} aria-pressed={color === c}
+                className={`relative h-5 w-5 overflow-hidden rounded-full border-2 ${color === c ? 'border-slate-400 ring-2 ring-slate-300' : 'border-white'}`}
+                style={{ backgroundColor: c === GLITTER ? GLITTER_BASE : c }}>
+                {c === GLITTER && <svg viewBox="0 0 24 24" className="absolute inset-0 h-full w-full" aria-hidden><Flecks /></svg>}
+              </button>
+            ))}
+          </span>
+          <span className="flex">
+            {PEN_SIZES.map(({ value, label }) => (
+              <button key={value} type="button" onClick={() => setSize(value)} title={`${label} line`} aria-label={`${label} line`} aria-pressed={size === value}
+                className={`grid h-8 w-7 place-items-center rounded-md ${size === value ? 'bg-slate-200' : 'hover:bg-slate-50'}`}>
+                <span className="rounded-full bg-slate-700" style={{ width: 3 + value * 0.7, height: 3 + value * 0.7 }} />
+              </button>
+            ))}
+          </span>
+        </div>
+      )}
 
       {!original && ((editable && templates.length > 0) || (template && templateUrl)) && (
         <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
@@ -293,14 +311,20 @@ export default function PhotoMarkup({ pieceId, value, onChange, original = false
                 onPointerUp={onUp}
                 onPointerCancel={onCancel}
               >
+                <defs>
+                  <pattern id={glitterId} width={24} height={24} patternUnits="userSpaceOnUse">
+                    <rect width={24} height={24} fill={GLITTER_BASE} />
+                    <Flecks />
+                  </pattern>
+                </defs>
                 {!original && template?.on && templateUrl && <TemplateImage placement={template} url={templateUrl} />}
                 {!original && showMarkup && items.map((item, i) => (
                   <g key={i} style={{ pointerEvents: tool === 'erase' ? 'all' : 'none', cursor: 'pointer' }}
                     onPointerDown={tool === 'erase' ? () => commitItems(items.filter((_, n) => n !== i)) : undefined}>
-                    <Shape item={item} />
+                    <Shape item={item} glitterId={glitterId} />
                   </g>
                 ))}
-                {draft && <Shape item={draft} />}
+                {draft && <Shape item={draft} glitterId={glitterId} />}
                 {tool === 'template' && template && (
                   <g>
                     <rect x={template.x} y={template.y} width={template.w} height={template.h} fill="none" stroke="#4f46e5" strokeWidth={3} strokeDasharray="10 8" pointerEvents="none" />
@@ -324,7 +348,7 @@ export default function PhotoMarkup({ pieceId, value, onChange, original = false
                 }}
                 onBlur={e => finishText(e.currentTarget.value)}
                 className="absolute w-44 rounded border border-indigo-400 bg-white px-2 py-1 text-sm shadow"
-                style={{ left: `${textAt.x / (UNITS / 100)}%`, top: `${(textAt.y / height) * 100}%`, transform: textAt.x > 600 ? 'translateX(-100%)' : undefined, color }}
+                style={{ left: `${textAt.x / (UNITS / 100)}%`, top: `${(textAt.y / height) * 100}%`, transform: textAt.x > 600 ? 'translateX(-100%)' : undefined, color: color === GLITTER ? GLITTER_BASE : color }}
               />
             )}
           </div>
@@ -358,27 +382,42 @@ function TemplateImage({ placement, url }: { placement: TemplatePlacement; url: 
   return <image href={url} transform={transform} width={width} height={height} opacity={placement.o} preserveAspectRatio="none" pointerEvents="none" />;
 }
 
+const GLITTER_BASE = '#d19a1c';
+// x, y, size and colour of each sparkle in a 24 × 24 tile.
+const FLECKS: [number, number, number, string][] = [
+  [3, 3, 2.2, '#fffbe6'], [9, 2, 1.5, '#8a5a06'], [15, 4, 2, '#ffe27a'], [21, 2.5, 1.6, '#ff9ecb'],
+  [6, 8, 1.7, '#ffe27a'], [12, 9, 2.4, '#ffffff'], [18, 9, 1.5, '#8a5a06'], [2.5, 13, 1.5, '#8a5a06'],
+  [8, 14, 2, '#ff9ecb'], [15, 15, 1.7, '#ffe27a'], [21, 14, 2.3, '#fffbe6'], [4, 19, 2, '#ffe27a'],
+  [10, 20, 1.6, '#fffbe6'], [16, 21, 2, '#8a5a06'], [21, 20, 1.6, '#ffe27a'],
+];
+function Flecks() {
+  return FLECKS.map(([x, y, r, fill]) => <path key={`${x} ${y}`} d={`M${x} ${y - r}L${x + r} ${y}L${x} ${y + r}L${x - r} ${y}Z`} fill={fill} />);
+}
+
 // Every shape gets a white outline so it reads on dark and light flowers alike.
-function Shape({ item }: { item: MarkupItem }) {
+function Shape({ item, glitterId }: { item: MarkupItem; glitterId: string }) {
+  const paint = item.c === GLITTER ? `url(#${glitterId})` : item.c;
   if (item.t === 'text') {
     const end = item.x > 600;
     return (
-      <text x={item.x} y={item.y} fill={item.c} stroke="white" strokeWidth={7} strokeLinejoin="round" paintOrder="stroke" fontSize={26} fontWeight={700} textAnchor={end ? 'end' : 'start'} dominantBaseline="hanging">
+      <text x={item.x} y={item.y} fill={paint} stroke="white" strokeWidth={7} strokeLinejoin="round" paintOrder="stroke" fontSize={26} fontWeight={700} textAnchor={end ? 'end' : 'start'} dominantBaseline="hanging">
         {wrapText(item.s).map((line, i) => <tspan key={i} x={item.x} dy={i ? 31 : 0}>{line}</tspan>)}
       </text>
     );
   }
+  const w = item.w ?? DEFAULT_PEN;
   if (item.t === 'circle') {
     const shape = { cx: (item.x1 + item.x2) / 2, cy: (item.y1 + item.y2) / 2, rx: Math.abs(item.x2 - item.x1) / 2, ry: Math.abs(item.y2 - item.y1) / 2, fill: 'none' };
-    return <><ellipse {...shape} stroke="white" strokeWidth={11} /><ellipse {...shape} stroke={item.c} strokeWidth={6} /></>;
+    return <><ellipse {...shape} stroke="white" strokeWidth={w + 5} /><ellipse {...shape} stroke={paint} strokeWidth={w} /></>;
   }
   const line = { d: shapePath(item), fill: 'none', strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const };
-  return <><path {...line} stroke="white" strokeWidth={11} /><path {...line} stroke={item.c} strokeWidth={6} /></>;
+  return <><path {...line} stroke="white" strokeWidth={w + 5} /><path {...line} stroke={paint} strokeWidth={w} /></>;
 }
 
 function shapePath(item: Extract<MarkupItem, { t: 'pen' | 'arrow' | 'circle' }>): string {
   if (item.t === 'pen') return item.p.reduce((d, n, i) => d + (i === 0 ? `M${n}` : i % 2 ? ` ${n}` : `L${n}`), '');
   const angle = Math.atan2(item.y2 - item.y1, item.x2 - item.x1);
-  const head = (turn: number) => `${item.x2 - 30 * Math.cos(angle + turn)} ${item.y2 - 30 * Math.sin(angle + turn)}`;
+  const size = 18 + 2 * (item.w ?? DEFAULT_PEN);
+  const head = (turn: number) => `${item.x2 - size * Math.cos(angle + turn)} ${item.y2 - size * Math.sin(angle + turn)}`;
   return `M${item.x1} ${item.y1}L${item.x2} ${item.y2}M${head(0.5)}L${item.x2} ${item.y2}L${head(-0.5)}`;
 }
