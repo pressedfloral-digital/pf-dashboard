@@ -21,6 +21,7 @@ export interface ReportPiece {
   notes: string | null;
   seconds: number;
   gradedBy: string | null;
+  hasMarkup?: boolean;
 }
 
 export type ReportLocation = 'Utah' | 'Georgia' | 'Combined';

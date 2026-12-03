@@ -15,7 +15,7 @@ export async function GET() {
 
   const since = `${new Date().getUTCFullYear() - 1}-01-01`;
   try {
-    const [designers, pieces] = await Promise.all([
+    const [designers, pieces, marked] = await Promise.all([
       fetchAllRows<{ id: number; designer_name: string; location: string | null; excluded: boolean }>((from, to) =>
         supabase.from('design_quality_designers')
           .select('id, designer_name, location, excluded')
@@ -33,9 +33,19 @@ export async function GET() {
           .not('completed_at', 'is', null)
           .order('id')
           .range(from, to)),
+      // Which frames have photo markup (the drawings load when opened). Empty
+      // rather than an error if the markup column isn't there yet.
+      fetchAllRows<{ id: number }>((from, to) =>
+        supabase.from('design_quality_pieces')
+          .select('id')
+          .gte('week_of', since)
+          .not('markup', 'is', null)
+          .order('id')
+          .range(from, to)).catch(() => [] as { id: number }[]),
     ]);
 
     const byId = new Map(designers.map(d => [d.id, d]));
+    const markedIds = new Set(marked.map(m => m.id));
     const out: ReportPiece[] = [];
     for (const p of pieces) {
       const d = byId.get(p.designer_id);
@@ -52,6 +62,7 @@ export async function GET() {
         notes: p.notes,
         seconds: p.seconds_spent ?? 0,
         gradedBy: p.graded_by_name,
+        hasMarkup: markedIds.has(p.id),
       });
     }
     const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Denver' });

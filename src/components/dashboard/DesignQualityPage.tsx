@@ -4,7 +4,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   RUBRIC, RUBRIC_KEYS, RUBRIC_MAX, MAX_PIECES, pieceTotal, scoredCount, type CriterionScore,
 } from '@/lib/designQualityRubric';
+import type { Markup } from '@/lib/designQualityMarkup';
 import DesignQualityResults from './DesignQualityResults';
+import PhotoMarkup from './PhotoMarkup';
 
 // ── Types (mirror /api/design-quality) ────────────────────────────────────────
 
@@ -23,6 +25,7 @@ interface Piece {
   completed_at: string | null;
   graded_by_name: string | null;
   other_designers?: string[];
+  markup?: Markup | null;
 }
 
 interface Designer {
@@ -395,7 +398,7 @@ function DesignerDetail({
   }));
   const repick = (p: Piece, hasGrades: boolean) => {
     const msg = hasGrades
-      ? `Order #${p.order_num} already has grades. Discard them and swap it for a different random frame from ${designer.designer_name}?`
+      ? `Order #${p.order_num} already has grades or markup. Discard them and swap it for a different random frame from ${designer.designer_name}?`
       : `Swap order #${p.order_num} for a different random frame from ${designer.designer_name}?`;
     if (!confirm(msg)) return;
     run(() => api(`/api/design-quality/pieces/${p.id}`, {
@@ -533,19 +536,23 @@ function PieceEditor({
     return Math.round(ms / 1000);
   };
 
+  // The newest markup, which may not be saved yet when an earlier save returns.
+  const markupRef = useRef<Markup | null | undefined>(piece.markup);
+
   const save = useCallback((body: Record<string, unknown>) => {
-    const addSeconds = takeElapsedSeconds();
+    const payload = JSON.stringify({ ...body, addSeconds: takeElapsedSeconds() });
     setSaving(true);
     // Serialize saves so a fast run of clicks lands in order.
     queue.current = queue.current.then(async () => {
       try {
-        // keepalive lets a save started as the page closes still finish.
+        // keepalive lets a save started as the page closes still finish
+        // (browsers cap those at 64 KB, which a lot of drawing can pass).
         const { piece: saved } = await api<{ piece: Piece }>(`/api/design-quality/pieces/${piece.id}`, {
-          method: 'PATCH', body: JSON.stringify({ ...body, addSeconds }), keepalive: true,
+          method: 'PATCH', body: payload, keepalive: payload.length < 60_000,
         });
         setSaveError(null);
         setLocal(prev => ({ ...prev, seconds_spent: saved.seconds_spent, completed_at: saved.completed_at, graded_by_name: saved.graded_by_name }));
-        onChange(saved);
+        onChange({ ...saved, markup: markupRef.current });
       } catch (e) {
         setSaveError((e as Error).message);
       } finally {
@@ -584,8 +591,29 @@ function PieceEditor({
     if (noteTimer.current) clearTimeout(noteTimer.current);
     noteTimer.current = setTimeout(flushNotes, 800);
   };
-  const flushRef = useRef(flushNotes);
-  useEffect(() => { flushRef.current = flushNotes; }, [flushNotes]);
+  // Markup saves the same way, but in its own request so a problem with one
+  // never costs the other.
+  const markupPending = useRef(false);
+  const markupTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const flushMarkup = useCallback(() => {
+    if (markupTimer.current) { clearTimeout(markupTimer.current); markupTimer.current = null; }
+    if (!markupPending.current) return;
+    markupPending.current = false;
+    save({ markup: markupRef.current ?? null });
+  }, [save]);
+  const setMarkup = (markup: Markup | null) => {
+    markupRef.current = markup;
+    const updated = { ...local, markup };
+    setLocal(updated);
+    onChange(updated);
+    markupPending.current = true;
+    if (markupTimer.current) clearTimeout(markupTimer.current);
+    markupTimer.current = setTimeout(flushMarkup, 800);
+  };
+
+  const flushAll = useCallback(() => { flushNotes(); flushMarkup(); }, [flushNotes, flushMarkup]);
+  const flushRef = useRef(flushAll);
+  useEffect(() => { flushRef.current = flushAll; }, [flushAll]);
   useEffect(() => {
     const onHide = () => flushRef.current();
     window.addEventListener('pagehide', onHide);
@@ -605,7 +633,7 @@ function PieceEditor({
   const total = pieceTotal(local.scores);
   const scored = scoredCount(local.scores);
   const allScored = scored === RUBRIC_MAX;
-  const hasGrades = scored > 0 || !!local.completed_at;
+  const hasGrades = scored > 0 || !!local.completed_at || !!local.markup;
   const done = !!local.completed_at;
 
   const markAllFull = () => {
@@ -658,6 +686,11 @@ function PieceEditor({
         </div>
       )}
 
+      <div className="space-y-4 lg:grid lg:grid-cols-2 lg:items-start lg:gap-5 lg:space-y-0">
+      <div className="lg:sticky lg:top-4">
+        <PhotoMarkup pieceId={piece.id} value={piece.markup} onChange={setMarkup} />
+      </div>
+      <div className="min-w-0 space-y-4">
       <div className="flex items-center justify-between text-xs text-slate-500">
         <span>Click a score to set it, click it again to clear it. Changes save automatically.</span>
         {!done && scored < RUBRIC_MAX && (
@@ -748,7 +781,7 @@ function PieceEditor({
           {saveError ? <span className="text-rose-600">{saveError}</span>
             : saving ? 'Saving…'
             : done ? `Graded${local.graded_by_name ? ` by ${local.graded_by_name}` : ''}`
-            : scored ? 'Saved' : ''}
+            : hasGrades ? 'Saved' : ''}
         </div>
         {done ? (
           <button
@@ -758,12 +791,14 @@ function PieceEditor({
           >Reopen</button>
         ) : (
           <button
-            onClick={() => { flushNotes(); save({ complete: true }); }}
+            onClick={() => { flushAll(); save({ complete: true }); }}
             disabled={disabled || !allScored || saving}
             title={allScored ? undefined : 'Score every line first'}
             className="px-4 py-2 rounded-md bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700 disabled:opacity-50"
           >Mark graded · {scoreLabelTotal(total)} / {RUBRIC_MAX}</button>
         )}
+      </div>
+      </div>
       </div>
     </div>
   );

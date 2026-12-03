@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { RUBRIC, RUBRIC_KEYS, RUBRIC_MAX, piecesForHours, pieceTotal } from '../src/lib/designQualityRubric.ts';
 import { choosePicks, withoutRepeats } from '../src/lib/designQualityPick.ts';
+import { cleanMarkup, templateTransform, wrapText } from '../src/lib/designQualityMarkup.ts';
 import { aggregate, byDesigner, forLocation, missedLines, periodsFor, type ReportPiece } from '../src/lib/designQualityReport.ts';
 
 const full = Object.fromEntries(RUBRIC_KEYS.map(k => [k, 1]));
@@ -128,4 +129,28 @@ test('an order picked in another week is never picked again', () => {
   // Even when more frames are needed than are left.
   assert.equal(choosePicks(eligible, [], 3).length, 2);
   assert.deepEqual(withoutRepeats(candidates, []), candidates);
+});
+
+test('photo markup: keeps valid shapes, drops junk, empty means none', () => {
+  assert.equal(cleanMarkup(null), null);
+  assert.equal(cleanMarkup({ items: [], template: null }), null);
+  const m = cleanMarkup({ items: [
+    { t: 'pen', c: '#2563eb', p: [1.4, 2, 3, 4] },
+    { t: 'pen', c: '#2563eb', p: [1, 2, 3] },           // odd number of coordinates
+    { t: 'arrow', c: 'url(x)', x1: 0, y1: 0, x2: 9, y2: 9 }, // unknown colour → red
+    { t: 'circle', c: '#111827', x1: 0, y1: 0, x2: NaN, y2: 9 },
+    { t: 'text', c: '#111827', x: 5, y: 5, s: '  hi  ' },
+    { t: 'text', c: '#111827', x: 5, y: 5, s: '   ' },
+    'junk',
+  ], template: { file: 'a.png', x: 0, y: 0, w: 0, h: 10 } });
+  assert.deepEqual(m?.items, [
+    { t: 'pen', c: '#2563eb', p: [1, 2, 3, 4] },
+    { t: 'arrow', c: '#e11d48', x1: 0, y1: 0, x2: 9, y2: 9 },
+    { t: 'text', c: '#111827', x: 5, y: 5, s: 'hi' },
+  ]);
+  assert.equal(m?.template, null); // zero width
+  assert.deepEqual(wrapText('one two three', 7), ['one two', 'three']);
+  // A quarter turn fills the same box with width and height swapped.
+  assert.deepEqual(templateTransform({ file: 'a', x: 10, y: 20, w: 100, h: 50, r: 90, o: 1, on: true }),
+    { transform: 'translate(110 20) rotate(90)', width: 50, height: 100 });
 });
