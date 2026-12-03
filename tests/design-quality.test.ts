@@ -43,7 +43,7 @@ test('aggregate pools points across frames and by section', () => {
   assert.equal(agg.overall.possible, 46);
   assert.equal(agg.sections['Bloom Rules'].earned, 13);
   assert.equal(agg.sections['Bloom Rules'].possible, 14);
-  assert.equal(agg.sections['Quality'].earned, 11.5);
+  assert.equal(agg.sections['Image Quality'].earned, 11.5);
   assert.equal(agg.avgSeconds, 300); // frames with no time recorded are left out
   assert.equal(aggregate([]).overall.pct, null);
 });
