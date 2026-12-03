@@ -194,7 +194,7 @@ export default function PhotoMarkup({ pieceId, value, onChange }: {
     // Keep the placement when switching, so it only needs lining up once.
     commitTemplate(template
       ? { ...template, file, on: true }
-      : { file, x: 0, y: 0, w: UNITS, h: Math.round(height), r: 0, o: 0.5, on: true });
+      : { file, ...insideFrame(height), r: 0, o: 1, on: true });
   };
 
   const templateUrl = template ? templates.find(t => t.file === template.file)?.url : undefined;
@@ -253,7 +253,7 @@ export default function PhotoMarkup({ pieceId, value, onChange }: {
                   <button type="button" aria-pressed={tool === 'template'} onClick={() => { setTool(tool === 'template' ? 'move' : 'template'); if (!template.on) commitTemplate({ ...template, on: true }); }}
                     className={`${BTN} ${tool === 'template' ? ON : OFF}`}>{tool === 'template' ? 'Done lining up' : 'Line up'}</button>
                   <button type="button" title="Turn the template" aria-label="Turn the template" onClick={() => commitTemplate({ ...template, r: ((template.r + 90) % 360) as TemplatePlacement['r'] })} className={`${BTN} ${OFF}`}><RotateCw size={15} /></button>
-                  <button type="button" onClick={() => commitTemplate({ ...template, x: 0, y: 0, w: UNITS, h: Math.round(height) })} className={`${BTN} ${OFF}`} title="Fit the template to the whole photo">Fit</button>
+                  <button type="button" onClick={() => commitTemplate({ ...template, ...insideFrame(height) })} className={`${BTN} ${OFF}`} title="Fit the template inside the frame">Fit</button>
                 </>
               )}
             </>
@@ -330,6 +330,13 @@ export default function PhotoMarkup({ pieceId, value, onChange }: {
       )}
     </div>
   );
+}
+
+// Templates cover the inside of the frame, and photos are cropped to its outside
+// edge, so start a frame's width in. Close enough that most need little adjusting.
+const FRAME_EDGE = 45;
+function insideFrame(height: number) {
+  return { x: FRAME_EDGE, y: FRAME_EDGE, w: UNITS - 2 * FRAME_EDGE, h: Math.round(height) - 2 * FRAME_EDGE };
 }
 
 /** Moves a template, or resizes it from one corner, by a drag distance. */

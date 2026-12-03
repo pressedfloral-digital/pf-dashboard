@@ -12,7 +12,9 @@ export async function GET() {
   const grader = await requireGrader();
   if (grader instanceof NextResponse) return grader;
   const { data } = await supabase.storage.from(BUCKET).list('', { limit: 500, sortBy: { column: 'name', order: 'asc' } });
-  const files = (data ?? []).map(f => f.name).filter(n => /\.(png|svg|webp)$/i.test(n));
+  // Numeric, so 8x10 comes before 11x14.
+  const files = (data ?? []).map(f => f.name).filter(n => /\.(png|svg|webp)$/i.test(n))
+    .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
   if (!files.length) return NextResponse.json({ templates: [] });
   const { data: urls, error } = await supabase.storage.from(BUCKET).createSignedUrls(files, 12 * 3600);
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
