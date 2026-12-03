@@ -51,7 +51,7 @@ export const RUBRIC: RubricSection[] = [
     ],
   },
   {
-    title: 'Quality',
+    title: 'Image Quality',
     criteria: [
       { key: 'quality_no_shadows', text: 'No harsh shadows are visible' },
       { key: 'quality_cropped_edge', text: 'Image is cropped to the edge of the frame' },
