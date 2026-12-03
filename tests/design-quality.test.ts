@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { RUBRIC, RUBRIC_KEYS, RUBRIC_MAX, piecesForHours, pieceTotal } from '../src/lib/designQualityRubric.ts';
 import { choosePicks, withoutRepeats } from '../src/lib/designQualityPick.ts';
-import { cleanMarkup, templateTransform, wrapText } from '../src/lib/designQualityMarkup.ts';
+import { annotatedStatus, annotatedVersion, cleanMarkup, templateTransform, wrapText, type Markup } from '../src/lib/designQualityMarkup.ts';
 import { aggregate, byDesigner, forLocation, missedLines, periodsFor, type ReportPiece } from '../src/lib/designQualityReport.ts';
 
 const full = Object.fromEntries(RUBRIC_KEYS.map(k => [k, 1]));
@@ -153,4 +153,31 @@ test('photo markup: keeps valid shapes, drops junk, empty means none', () => {
   // A quarter turn fills the same box with width and height swapped.
   assert.deepEqual(templateTransform({ file: 'a', x: 10, y: 20, w: 100, h: 50, r: 90, o: 1, on: true }),
     { transform: 'translate(110 20) rotate(90)', width: 50, height: 100 });
+});
+
+test('saved annotated version: includes the template, and spots later edits', () => {
+  const work: Markup = {
+    v: 1,
+    items: [{ t: 'arrow', c: '#e11d48', x1: 0, y1: 0, x2: 50, y2: 50 }],
+    template: { file: 'a.png', x: 45, y: 45, w: 910, h: 710, r: 0, o: 1, on: false },
+  };
+  assert.equal(annotatedStatus(null), 'none');
+  assert.equal(annotatedStatus(work), 'unsaved');
+  // The template is always in the saved copy, even while hidden.
+  const saved = annotatedVersion(work)!;
+  assert.equal(saved.template?.on, true);
+
+  // The database hands keys back in a different order; that isn't an edit.
+  const reordered = JSON.parse(JSON.stringify({ template: Object.fromEntries(Object.entries(saved.template!).reverse()), items: saved.items }));
+  assert.equal(annotatedStatus({ ...work, saved: reordered }), 'saved');
+  // Nor is hiding or showing the template.
+  assert.equal(annotatedStatus({ ...work, template: { ...work.template!, on: true }, saved }), 'saved');
+  assert.equal(annotatedStatus({ ...work, template: { ...work.template!, x: 60 }, saved }), 'changed');
+  assert.equal(annotatedStatus({ ...work, items: [], saved }), 'changed');
+
+  // Clearing the photo keeps the saved copy until it's updated.
+  const cleared = cleanMarkup({ items: [], template: null, saved });
+  assert.deepEqual(cleared?.saved, saved);
+  assert.equal(annotatedStatus(cleared), 'changed');
+  assert.ok(!('saved' in cleanMarkup(work)!));
 });

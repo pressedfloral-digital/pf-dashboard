@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   RUBRIC, RUBRIC_KEYS, RUBRIC_MAX, MAX_PIECES, pieceTotal, scoredCount, type CriterionScore,
 } from '@/lib/designQualityRubric';
-import type { Markup } from '@/lib/designQualityMarkup';
+import { annotatedStatus, annotatedVersion, type Markup } from '@/lib/designQualityMarkup';
 import DesignQualityResults from './DesignQualityResults';
 import PhotoMarkup from './PhotoMarkup';
 
@@ -497,6 +497,43 @@ function scoreLabelTotal(n: number): string {
   return Number.isInteger(n) ? String(n) : n.toFixed(1);
 }
 
+// ── Save-before-grading prompt ───────────────────────────────────────────────
+
+function SaveAnnotatedPrompt({ updating, cleared, hasTemplate, onSave, onSkip, onCancel }: {
+  updating: boolean;
+  cleared: boolean;
+  hasTemplate: boolean;
+  onSave: () => void;
+  onSkip: () => void;
+  onCancel: () => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => { if (!ref.current?.open) ref.current?.showModal(); }, []);
+  const button = 'rounded-md px-4 py-2 text-sm font-medium';
+  return (
+    <dialog ref={ref} onCancel={onCancel} aria-labelledby="save-annotated-title" className="m-auto w-full max-w-md rounded-xl bg-white p-6 shadow-xl backdrop:bg-slate-900/40">
+      <h3 id="save-annotated-title" className="text-base font-semibold text-slate-900">
+        {updating ? 'Update the annotated version?' : 'Save the annotated version?'}
+      </h3>
+      <p className="mt-2 text-sm text-slate-600">
+        {cleared ? 'You’ve cleared the photo since you last saved. Updating removes the annotated version from Results.'
+          : updating ? 'You’ve changed the photo since you last saved. Results still shows the older version.'
+          : 'Results will show this photo with your markup and template.'}
+      </p>
+      {!cleared && !hasTemplate && (
+        <p className="mt-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+          No template is selected, so it won&apos;t have one. Cancel to add it first.
+        </p>
+      )}
+      <div className="mt-5 flex flex-wrap justify-end gap-2">
+        <button type="button" onClick={onCancel} className={`${button} text-slate-600 hover:bg-slate-50`}>Cancel</button>
+        <button type="button" onClick={onSkip} className={`${button} border border-slate-200 text-slate-700 hover:bg-slate-50`}>{updating ? 'Keep the older one' : 'Don’t save it'}</button>
+        <button type="button" autoFocus onClick={onSave} className={`${button} bg-emerald-600 text-white hover:bg-emerald-700`}>{updating ? 'Update and mark graded' : 'Save and mark graded'}</button>
+      </div>
+    </dialog>
+  );
+}
+
 // ── Piece editor ──────────────────────────────────────────────────────────────
 
 function PieceEditor({
@@ -611,6 +648,21 @@ function PieceEditor({
     markupTimer.current = setTimeout(flushMarkup, 800);
   };
 
+  // The photo tools only know the working copy; keep the saved one beside it.
+  const editMarkup = (next: Markup | null) => {
+    const saved = markupRef.current?.saved;
+    setMarkup(next || saved ? { v: 1, items: next?.items ?? [], template: next?.template ?? null, ...(saved ? { saved } : {}) } : null);
+  };
+  const saveAnnotated = () => {
+    const now = markupRef.current;
+    const saved = annotatedVersion(now);
+    // Saving after everything was cleared means there's no annotated version any more.
+    setMarkup(now && saved ? { ...now, saved } : null);
+    flushMarkup();
+  };
+  const annotated = annotatedStatus(local.markup);
+  const [askToSave, setAskToSave] = useState(false);
+
   const flushAll = useCallback(() => { flushNotes(); flushMarkup(); }, [flushNotes, flushMarkup]);
   const flushRef = useRef(flushAll);
   useEffect(() => { flushRef.current = flushAll; }, [flushAll]);
@@ -635,6 +687,8 @@ function PieceEditor({
   const allScored = scored === RUBRIC_MAX;
   const hasGrades = scored > 0 || !!local.completed_at || !!local.markup;
   const done = !!local.completed_at;
+
+  const markGraded = () => { setAskToSave(false); flushAll(); save({ complete: true }); };
 
   const markAllFull = () => {
     const unscored = RUBRIC_KEYS.filter(k => local.scores[k] === undefined);
@@ -688,7 +742,21 @@ function PieceEditor({
 
       <div className="space-y-4 lg:grid lg:grid-cols-2 lg:items-start lg:gap-5 lg:space-y-0">
       <div className="lg:sticky lg:top-4">
-        <PhotoMarkup pieceId={piece.id} value={piece.markup} onChange={setMarkup} />
+        <PhotoMarkup pieceId={piece.id} value={piece.markup} onChange={editMarkup} />
+        <div className="mt-2 flex items-center justify-between gap-3 text-xs text-slate-500">
+          <span>
+            {annotated === 'saved' ? 'This is the annotated version shown in Results.'
+              : annotated === 'changed' ? 'You’ve made changes since you last saved the annotated version.'
+              : annotated === 'unsaved' ? 'Save this to show it in Results.'
+              : 'Add a template or markup to save an annotated version.'}
+          </span>
+          <button
+            type="button"
+            onClick={saveAnnotated}
+            disabled={disabled || annotated === 'none' || annotated === 'saved'}
+            className="shrink-0 rounded-md bg-indigo-600 px-3 py-1.5 font-medium text-white hover:bg-indigo-700 disabled:bg-slate-100 disabled:text-slate-400"
+          >{annotated === 'saved' ? '✓ Annotated version saved' : annotated === 'changed' ? 'Update annotated version' : 'Save annotated version'}</button>
+        </div>
       </div>
       <div className="min-w-0 space-y-4">
       <div className="flex items-center justify-between text-xs text-slate-500">
@@ -791,7 +859,7 @@ function PieceEditor({
           >Reopen</button>
         ) : (
           <button
-            onClick={() => { flushAll(); save({ complete: true }); }}
+            onClick={() => (annotated === 'unsaved' || annotated === 'changed' ? setAskToSave(true) : markGraded())}
             disabled={disabled || !allScored || saving}
             title={allScored ? undefined : 'Score every line first'}
             className="px-4 py-2 rounded-md bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700 disabled:opacity-50"
@@ -800,6 +868,16 @@ function PieceEditor({
       </div>
       </div>
       </div>
+      {askToSave && (
+        <SaveAnnotatedPrompt
+          updating={annotated === 'changed'}
+          cleared={!annotatedVersion(local.markup)}
+          hasTemplate={!!local.markup?.template}
+          onSave={() => { saveAnnotated(); markGraded(); }}
+          onSkip={markGraded}
+          onCancel={() => setAskToSave(false)}
+        />
+      )}
     </div>
   );
 }

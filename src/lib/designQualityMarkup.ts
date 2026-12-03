@@ -20,10 +20,17 @@ export interface TemplatePlacement {
   on: boolean; // shown or hidden
 }
 
-export interface Markup {
-  v: 1;
+/** What's on a photo: the drawings and the template over it. */
+export interface Annotations {
   items: MarkupItem[];
   template: TemplatePlacement | null;
+}
+
+export interface Markup extends Annotations {
+  v: 1;
+  /** The copy the grader saved as the annotated version, which Results shows.
+   *  The fields above are their working copy and save as they go. */
+  saved?: Annotations;
 }
 
 export const MARKUP_COLORS = ['#e11d48', '#2563eb', '#111827'];
@@ -66,13 +73,39 @@ function cleanTemplate(raw: unknown): TemplatePlacement | null {
   };
 }
 
-/** Validates markup from the browser; null when there's nothing to keep. */
-export function cleanMarkup(raw: unknown): Markup | null {
+function cleanAnnotations(raw: unknown): Annotations | null {
   if (!raw || typeof raw !== 'object') return null;
   const m = raw as { items?: unknown; template?: unknown };
   const items = (Array.isArray(m.items) ? m.items : []).slice(0, MAX_ITEMS).map(cleanItem).filter((i): i is MarkupItem => !!i);
   const template = cleanTemplate(m.template);
-  return items.length || template ? { v: 1, items, template } : null;
+  return items.length || template ? { items, template } : null;
+}
+
+/** Validates markup from the browser; null when there's nothing to keep. */
+export function cleanMarkup(raw: unknown): Markup | null {
+  const now = cleanAnnotations(raw);
+  const saved = cleanAnnotations((raw as { saved?: unknown } | null | undefined)?.saved);
+  if (!now && !saved) return null;
+  return { v: 1, ...(now ?? { items: [], template: null }), ...(saved ? { saved } : {}) };
+}
+
+/** The annotated version a photo would save right now. Its template always
+ *  shows, even if the grader has it hidden while they work. */
+export function annotatedVersion(markup: Markup | null | undefined): Annotations | null {
+  const now = cleanAnnotations(markup);
+  return now && { ...now, template: now.template && { ...now.template, on: true } };
+}
+
+/**
+ * Where the saved annotated version stands: 'none' when there's nothing on the
+ * photo to save, 'unsaved' when nothing has been saved yet, 'changed' when the
+ * photo has been edited since, or 'saved'.
+ */
+export function annotatedStatus(markup: Markup | null | undefined): 'none' | 'unsaved' | 'changed' | 'saved' {
+  const now = annotatedVersion(markup);
+  const saved = cleanAnnotations(markup?.saved);
+  if (!saved) return now ? 'unsaved' : 'none';
+  return JSON.stringify(now) === JSON.stringify(saved) ? 'saved' : 'changed';
 }
 
 /** Breaks a note into short lines so it stays on the photo. */
