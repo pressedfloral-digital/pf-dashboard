@@ -30,7 +30,8 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
 
     if (body.targetCount !== undefined) {
       const target = Math.round(Number(body.targetCount));
-      const max = Math.min(MAX_PIECES, designer.candidate_frames.length);
+      // Normally up to 3; imported history may already hold more, which stays allowed.
+      const max = Math.max(Math.min(MAX_PIECES, designer.candidate_frames.length), pieces.length);
       if (!Number.isFinite(target) || target < 1 || target > max) {
         return NextResponse.json({ error: `Pick between 1 and ${max} frames` }, { status: 400 });
       }

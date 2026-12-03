@@ -373,7 +373,9 @@ function DesignerDetail({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const piece = designer.pieces.find(p => p.slot === activeSlot) ?? designer.pieces[0] ?? null;
-  const maxCount = Math.min(MAX_PIECES, designer.frames_available);
+  // Normally up to 3, but imported history can hold more for one designer
+  // (e.g. frames re-credited from another designer's tab) — keep those listable.
+  const maxCount = Math.max(Math.min(MAX_PIECES, designer.frames_available), designer.target_count, designer.pieces.length);
 
   const run = async (fn: () => Promise<unknown>) => {
     setBusy(true);
