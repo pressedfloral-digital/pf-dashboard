@@ -1,6 +1,7 @@
 import { pfGet } from '@/lib/pf-api';
 import { supabase } from '@/lib/supabase';
-import { BLOOM_STOCK_PRODUCTS } from '@/lib/bloomStock';
+import { bloomStockKeyFromTitle } from '@/lib/bloomStock';
+import { isNonDesignProduct } from '@/lib/designInventory';
 
 // Preservation turnaround: how long an order product sits in Bouquet Received
 // before its first bouquet photo is uploaded. Received times come from the
@@ -27,9 +28,10 @@ interface ChangesPage {
 }
 
 interface CalendarUpload {
-  uploadType:       string;
-  dateUploaded:     string;
-  orderProductUuid: string;
+  uploadType:         string;
+  dateUploaded:       string;
+  orderProductUuid:   string;
+  shopifyOrderNumber: string | null;
 }
 
 // First run starts at the 1st of last month, so orders received late last
@@ -100,37 +102,36 @@ export interface PreservationTurnaround {
   month:        TurnaroundAverage;   // since the 1st
   syncedThrough: string;             // how far the received feed has been read
   catchingUp:    boolean;            // over an hour behind — still backfilling, recent orders may be missing
-  missingPhoto:  MissingPhotoOrder[];  // received over missingPhotoDays ago, no bouquet photo since
+  missingPhoto:  MissingPhotoOrder[];  // received over missingPhotoDays ago, no bouquet photo on the order
   missingPhotoDays: number;
 }
 
-// Every bouquet photo upload time per order product (UTC), from this month's
-// and last month's calendars, oldest first.
-async function bouquetUploads(): Promise<Map<string, string[]>> {
+interface BouquetUploads {
+  first:  Map<string, string>;   // order product → its first bouquet photo (UTC)
+  orders: Set<string>;           // order numbers with a bouquet photo on any item
+}
+
+// Bouquet photos from this month's and last month's calendars — both months
+// are read so a re-upload this month isn't mistaken for the first.
+async function bouquetUploads(): Promise<BouquetUploads> {
   const today = new Date();
   const months = [0, 1].map(m => new Date(today.getFullYear(), today.getMonth() - m, 1));
   const calendars = await Promise.all(months.map(d =>
     // ~2.8MB a month — over Next's 2MB fetch-cache limit, so fetch fresh.
     pfGet<Record<string, CalendarUpload[]> | null>(`/Calendar/OrderProductUploads/${d.getMonth() + 1}/${d.getFullYear()}/0`, { fresh: true })));
-  const all = new Map<string, string[]>();
+  const first = new Map<string, string>();
+  const orders = new Set<string>();
   calendars.forEach(cal => Object.values(cal ?? {}).forEach(uploads => uploads.forEach(u => {
     if (u.uploadType !== 'bouquet') return;
-    const list = all.get(u.orderProductUuid) ?? [];
-    list.push(u.dateUploaded);
-    all.set(u.orderProductUuid, list);
+    const prev = first.get(u.orderProductUuid);
+    if (!prev || u.dateUploaded < prev) first.set(u.orderProductUuid, u.dateUploaded);
+    if (u.shopifyOrderNumber) orders.add(u.shopifyOrderNumber);
   })));
-  all.forEach(list => list.sort());
-  return all;
-}
-
-// First bouquet photo per order product — both months are read so a
-// re-upload this month isn't mistaken for the first.
-function firstBouquetUploads(uploads: Map<string, string[]>): Map<string, string> {
-  return new Map([...uploads].map(([op, list]) => [op, list[0]]));
+  return { first, orders };
 }
 
 // Orders flagged when they've sat in Bouquet Received this many calendar days
-// with no bouquet photo since.
+// and the order has no bouquet photo.
 const MISSING_PHOTO_DAYS = 3;
 
 export interface MissingPhotoOrder {
@@ -140,11 +141,12 @@ export interface MissingPhotoOrder {
   days:             number;   // calendar days since then
 }
 
-// Order products whose latest Bouquet Received entry is over
-// MISSING_PHOTO_DAYS old with no bouquet photo uploaded after it, oldest
-// first. Looks back to the 1st of last month — as far as the upload
-// calendars go — so anything received before that isn't checked.
-async function computeMissingPhotos(location: string, uploads: Map<string, string[]>): Promise<MissingPhotoOrder[]> {
+// Orders whose latest Bouquet Received entry is over MISSING_PHOTO_DAYS old
+// with no bouquet photo on any of their items, oldest first. One photo often
+// covers the whole order (a frame plus a boutonniere or ornament), and it can
+// go up before the order is marked received. Looks back to the 1st of last
+// month; anything received before that isn't checked.
+async function computeMissingPhotos(location: string, uploads: BouquetUploads): Promise<MissingPhotoOrder[]> {
   const now = new Date();
   const since = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1)).toISOString();
   const cutoff = now.getTime() - MISSING_PHOTO_DAYS * 86_400_000;
@@ -170,45 +172,76 @@ async function computeMissingPhotos(location: string, uploads: Map<string, strin
     if ((r.location ?? 'Utah') !== location) return;
     const receivedMs = new Date(r.at).getTime();
     if (receivedMs > cutoff) return;
-    // Upload times vary in fractional digits, so compare as times, not text.
-    if ((uploads.get(op) ?? []).some(at => new Date(at).getTime() >= receivedMs)) return;
+    if (uploads.first.has(op) || (r.orderNumber && uploads.orders.has(r.orderNumber))) return;
     missing.push({ orderProductUuid: op, orderNumber: r.orderNumber, receivedAt: r.at, days: Math.floor((now.getTime() - receivedMs) / 86_400_000) });
   });
 
-  // Bloom stock products (Handprint / Paw Print / Footprint frames, Bloom
-  // Arrangement Recreation) are made from Pressed Floral's own pressed stock,
-  // so no bouquet photo is ever uploaded for them — never flag them.
-  const titles = await productTitles(missing.map(m => m.orderProductUuid));
-  return missing
-    .filter(m => !isBloomStockTitle(titles.get(m.orderProductUuid)))
-    .sort((a, b) => a.receivedAt.localeCompare(b.receivedAt));
+  const flagged: MissingPhotoOrder[] = [];
+  for (let i = 0; i < missing.length; i += 6) {
+    const batch = missing.slice(i, i + 6);
+    const needed = await Promise.all(batch.map(m => needsPhoto(m.orderProductUuid)));
+    flagged.push(...batch.filter((_, j) => needed[j]));
+  }
+
+  // One line per order, from its earliest item.
+  const seen = new Set<string>();
+  return flagged
+    .sort((a, b) => a.receivedAt.localeCompare(b.receivedAt))
+    .filter(m => {
+      const key = m.orderNumber ?? m.orderProductUuid;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
 }
 
-const BLOOM_STOCK_TITLES = BLOOM_STOCK_PRODUCTS.map(p => p.label.toLowerCase());
-
-// Matched on the PF product title (the API doesn't return the Shopify
+// Items that never get a bouquet photo: bloom stock products (made from
+// Pressed Floral's own pressed stock), shipping labels, deposits and gift
+// cards. Matched on the PF product title (the API doesn't return the Shopify
 // product id). Regular orders switched to a recreation on the Bloom Stock
 // board keep their frame title and stay flagged: their order can also hold
 // sent-in bouquets that do need photos.
-function isBloomStockTitle(title: string | null | undefined): boolean {
-  const t = title?.trim().toLowerCase() ?? '';
-  return BLOOM_STOCK_TITLES.some(b => t.includes(b));
+function neverPhotographed(title: string | null | undefined): boolean {
+  const t = title?.trim() ?? '';
+  return !!bloomStockKeyFromTitle(t) || isNonDesignProduct(t);
 }
 
-// An order product's title never changes, so it's looked up once per server
-// instance. A failed lookup isn't cached and leaves the flag showing.
-const titleCache = new Map<string, string | null>();
-async function productTitles(uuids: string[]): Promise<Map<string, string | null | undefined>> {
-  const todo = [...new Set(uuids)].filter(u => !titleCache.has(u));
-  for (let i = 0; i < todo.length; i += 6) {
-    await Promise.all(todo.slice(i, i + 6).map(async uuid => {
-      try {
-        const d = await pfGet<{ productTitle?: string | null }>(`/OrderProducts/Details/${uuid}`);
-        titleCache.set(uuid, d?.productTitle ?? null);
-      } catch { /* keep flagged */ }
-    }));
+// Whether an item with no photo in the upload calendars really needs one.
+// Looked up once per server instance: titles don't change, and any new photo
+// shows up in the calendars. A failed lookup isn't cached and leaves the flag
+// showing.
+const needsPhotoCache = new Map<string, boolean>();
+async function needsPhoto(orderProductUuid: string): Promise<boolean> {
+  const cached = needsPhotoCache.get(orderProductUuid);
+  if (cached !== undefined) return cached;
+  try {
+    const needed = await lookUpNeedsPhoto(orderProductUuid);
+    needsPhotoCache.set(orderProductUuid, needed);
+    return needed;
+  } catch {
+    return true;
   }
-  return new Map(uuids.map(u => [u, titleCache.get(u)]));
+}
+
+async function lookUpNeedsPhoto(orderProductUuid: string): Promise<boolean> {
+  let item: { productTitle?: string | null; orderUuid: string };
+  try {
+    item = await pfGet(`/OrderProducts/Details/${orderProductUuid}`);
+  } catch (e) {
+    // The API answers 400 only when the item has been removed from its order.
+    if (e instanceof Error && e.message.endsWith('→ 400')) return false;
+    throw e;
+  }
+  if (neverPhotographed(item.productTitle)) return false;
+  // Photos from before the calendars' two months.
+  try {
+    const uploads = await pfGet<{ uploadType: string }[]>(`/Orders/Uploads/${item.orderUuid}`);
+    return !uploads.some(u => u.uploadType === 'bouquet');
+  } catch (e) {
+    // An order with no uploads comes back empty (204), which isn't valid JSON.
+    if (e instanceof SyntaxError) return true;
+    throw e;
+  }
 }
 
 // Today / this week / this month averages for one location, by the local day
@@ -216,7 +249,7 @@ async function productTitles(uuids: string[]): Promise<Map<string, string | null
 // time its order product entered Bouquet Received before that upload.
 export async function computeTurnaround(location: string, syncedThrough: string): Promise<PreservationTurnaround> {
   const uploads = await bouquetUploads();
-  const firstUpload = firstBouquetUploads(uploads);
+  const firstUpload = uploads.first;
   const todayLocal = localDay(new Date().toISOString(), location);
   const weekStart  = mondayOf(todayLocal);
   const monthStart = todayLocal.slice(0, 8) + '01';
