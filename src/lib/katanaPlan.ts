@@ -31,10 +31,14 @@ const PRODUCT_ALIASES: Record<string, { names: string[]; implied?: string[] }> =
 // Shopify option values that Katana spells differently.
 const VALUE_ALIASES: Record<string, string> = {
   'black': 'sleek black',
+  // Custom Ornament. The Custom Paw Print Ornament uses Shopify's wording in both.
+  "i'll send my own": 'send your own',
+  'help me customize after purchase': 'recreate based off a photo',
 };
 
 // "Regular Glass" (Shopify) ↔ "Regular" (Katana Boutonniere Glass), etc.
 function sameValue(shopify: string, katana: string): boolean {
+  if (shopify === katana) return true;
   const a = VALUE_ALIASES[shopify] ?? shopify;
   return a === katana || a.replace(/ glass$/, '') === katana.replace(/ glass$/, '');
 }
