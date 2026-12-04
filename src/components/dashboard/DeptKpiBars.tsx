@@ -265,7 +265,7 @@ function TurnaroundKpi({ location }: { location: KpiLocation }) {
         <div className="mt-1.5">
           <button type="button" onClick={() => setShowMissing(v => !v)}
             className="text-[11px] font-medium text-red-600 hover:text-red-700"
-            title={`Marked Bouquet Received over ${data.missingPhotoDays} days ago with no bouquet photo uploaded since.`}>
+            title={`Marked Bouquet Received over ${data.missingPhotoDays} days ago with no bouquet photo on the order.`}>
             ⚠ {data.missingPhoto.length} order{data.missingPhoto.length === 1 ? '' : 's'} with no photo after {data.missingPhotoDays} days {showMissing ? '▴' : '▾'}
           </button>
           {showMissing && (
