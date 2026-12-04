@@ -31,10 +31,14 @@ const PRODUCT_ALIASES: Record<string, { names: string[]; implied?: string[] }> =
 // Shopify option values that Katana spells differently.
 const VALUE_ALIASES: Record<string, string> = {
   'black': 'sleek black',
+  // Custom Ornament.
+  "i'll send my own": 'send your own',
+  'help me customize after purchase': 'recreate based off a photo',
 };
 
 // "Regular Glass" (Shopify) ↔ "Regular" (Katana Boutonniere Glass), etc.
 function sameValue(shopify: string, katana: string): boolean {
+  if (shopify === katana) return true;
   const a = VALUE_ALIASES[shopify] ?? shopify;
   return a === katana || a.replace(/ glass$/, '') === katana.replace(/ glass$/, '');
 }
@@ -95,7 +99,8 @@ function katanaNames(title: string, parts: string[]): { names: string[]; implied
 
 // Every wanted option must appear on the Katana variant; Katana may carry
 // extra options (Boutonniere Frame has a fixed 6x8 size), but only when
-// exactly one variant fits — otherwise nothing is guessed. Variants with a
+// exactly one variant fits, or all that fit share one recipe (Custom Paw Print
+// Ornament's flower option) — otherwise nothing is guessed. Variants with a
 // recipe win over ones without.
 function findVariant(idx: KatanaIndex, names: string[], wanted: string[], loose: boolean): KatanaVariant | null {
   // Loose: "Walnut Brown Wide Moulding" (Shopify) ↔ "Walnut Brown Moulding" (Katana boutonniere).
@@ -111,7 +116,15 @@ function findVariant(idx: KatanaIndex, names: string[], wanted: string[], loose:
     }
     if (best.length) break;
   }
-  return best.length === 1 ? best[0].v : null;
+  if (!best.length) return null;
+  const recipe = recipeKey(idx, best[0].v.id);
+  const same = best.length === 1 || (recipe !== null && best.every(b => recipeKey(idx, b.v.id) === recipe));
+  return same ? best[0].v : null;
+}
+
+function recipeKey(idx: KatanaIndex, variantId: number): string | null {
+  const recipe = idx.recipes.get(variantId);
+  return recipe ? recipe.map(r => `${r.variantId}x${r.quantity}`).sort().join() : null;
 }
 
 export interface VariantMatch {

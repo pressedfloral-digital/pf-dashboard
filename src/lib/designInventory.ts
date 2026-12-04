@@ -93,7 +93,7 @@ export interface OrderAddOn {
 }
 
 // Products with no backing or glass at all.
-const NO_BACKING_GLASS = new Set(['Custom Ornament', 'Custom Mini Frame']);
+const NO_BACKING_GLASS = new Set(['Custom Ornament', 'Custom Paw Print Ornament', 'Custom Mini Frame']);
 // Products whose own variant is "Color / Backing / Glass".
 const BACKING_GLASS_IN_VARIANT = new Set(['Custom Square Single', 'Custom Footprint Frame']);
 
