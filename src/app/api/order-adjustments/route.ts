@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@clerk/nextjs/server';
 import { supabase } from '@/lib/supabase';
+import { isHistoricalsWeekLocked, HISTORICALS_LOCKED_MESSAGE } from '@/lib/historicalsLock';
 import { netAdjustment, normalizeOrderName, type OrderAdjustment } from '@/lib/orderAdjustments';
 
 // Add or remove order numbers from an auto-synced Historicals order count
@@ -9,9 +10,6 @@ import { netAdjustment, normalizeOrderName, type OrderAdjustment } from '@/lib/o
 
 const DEPARTMENTS = ['design', 'preservation', 'fulfillment'];
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
-// Same edit window /api/actuals enforces for everyone; admins are exempt
-// here so older weeks can still be corrected.
-const EDIT_WINDOW_DAYS = 31;
 
 interface Editor {
   userId:   string;
@@ -39,9 +37,9 @@ function permissionError(editor: Editor, location: string, weekOf: string): Next
   if (editor.location !== location) {
     return NextResponse.json({ error: `You can only adjust ${editor.location ?? 'your own location'}'s order counts` }, { status: 403 });
   }
-  const daysAgo = (Date.now() - new Date(`${weekOf}T12:00:00`).getTime()) / 86_400_000;
-  if (daysAgo > EDIT_WINDOW_DAYS) {
-    return NextResponse.json({ error: `Cannot adjust weeks older than ${EDIT_WINDOW_DAYS} days — ask an admin` }, { status: 403 });
+  // Same month lock as /api/actuals.
+  if (isHistoricalsWeekLocked(weekOf)) {
+    return NextResponse.json({ error: HISTORICALS_LOCKED_MESSAGE }, { status: 403 });
   }
   return null;
 }

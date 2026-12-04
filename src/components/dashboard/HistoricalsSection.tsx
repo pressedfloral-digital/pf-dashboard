@@ -10,6 +10,7 @@ import { SyncedOrdersPopover } from './SyncedOrdersPopover';
 import { PtoCpoInfo } from './PtoCpoInfo';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { netAdjustment, type OrderAdjustment } from '@/lib/orderAdjustments';
+import { isHistoricalsWeekLocked, HISTORICALS_LOCKED_MESSAGE, LAST_EDIT_DAY } from '@/lib/historicalsLock';
 import { HelpTip } from './HelpTip';
 
 interface TeamMember {
@@ -87,14 +88,14 @@ export function HistoricalsSection({ department, location, members, ordersLabel,
   const isAdmin = user?.profile.role === 'admin';
   // Admins, and managers/GMs of this location, can add or remove order
   // numbers from a synced count (enforced again in /api/order-adjustments).
-  // Non-admins are held to the same 31-day window as other Historicals edits.
+  // Once a month locks, only admins can change it (see historicalsLock.ts).
   const canAdjustLocation = isAdmin || (
     (user?.profile.role === 'manager' || user?.profile.role === 'general_manager') &&
     user?.profile.location === location
   );
-  const [loadedAt] = useState(() => Date.now());
-  const canAdjustWeek = (weekOf: string) =>
-    canAdjustLocation && (isAdmin || (loadedAt - new Date(weekOf + 'T12:00:00').getTime()) / 86_400_000 <= 31);
+  const [loadedAt] = useState(() => new Date());
+  const isLockedWeek = (weekOf: string) => !isAdmin && isHistoricalsWeekLocked(weekOf, department, loadedAt);
+  const canAdjustWeek = (weekOf: string) => canAdjustLocation && !isLockedWeek(weekOf);
   const [adjustments, setAdjustments] = useState<OrderAdjustment[]>([]);
   const loadAdjustments = () => {
     if (department === 'resin') return;
@@ -441,6 +442,7 @@ export function HistoricalsSection({ department, location, members, ordersLabel,
               adjustments: rowAdjustments,
               adjustedCount,
               canAdjust: canAdjustWeek(syncedDetail.weekOf),
+              locked: canAdjustLocation && isLockedWeek(syncedDetail.weekOf),
               onChanged: () => {
                 loadAdjustments();
                 refresh();
@@ -519,6 +521,7 @@ export function HistoricalsSection({ department, location, members, ordersLabel,
             <p className="text-xs text-slate-400 mt-0.5">
               Oldest → newest. <span className="text-amber-600 font-medium">Amber</span> = missing actuals.{' '}
               <span className="text-sky-600 font-medium">Blue orders</span> = auto-synced from the production app — click &quot;synced&quot; to see the orders{canAdjustLocation && department !== 'resin' ? ' and add or remove order numbers' : ''}{isAdmin ? ' (admins can also type over the count)' : ''}.{' '}
+              {department !== 'resin' && <>Managers can edit a month through the {LAST_EDIT_DAY}th of the next month; then only admins can.{' '}</>}
               <span className="text-violet-600 font-medium">Purple ±</span> = orders a manager added or removed.{' '}
               <span className="text-green-600 font-medium">Green CPO</span> = from Rippling payroll.{' '}
               <span className="text-amber-600 font-medium">Amber CPO</span> = estimated from rate.
@@ -616,8 +619,8 @@ export function HistoricalsSection({ department, location, members, ordersLabel,
                             <input type="number" min="0" step="0.01"
                               value={e.orders > 0 ? e.orders : ''}
                               placeholder=""
-                              readOnly={e.ordersSource === 'auto' && !isAdmin}
-                              title={e.ordersSource === 'auto' ? (isAdmin ? 'Auto-synced from production app — edit to override' : 'Auto-synced from production app — click "synced" to see the orders, and ask an admin if it needs changing') : undefined}
+                              readOnly={isLockedWeek(w) || (e.ordersSource === 'auto' && !isAdmin)}
+                              title={isLockedWeek(w) ? HISTORICALS_LOCKED_MESSAGE : e.ordersSource === 'auto' ? (isAdmin ? 'Auto-synced from production app — edit to override' : canAdjustWeek(w) && department !== 'resin' ? 'Auto-synced from production app — click "synced" to add or remove orders' : 'Auto-synced from production app — click "synced" to see the orders, and ask an admin if it needs changing') : undefined}
                               onChange={ev => handleEdit(w, name, 'orders', parseFloat(ev.target.value) || 0)}
                               className={`hist-input w-full px-2 py-1 text-center text-[11px] font-semibold bg-transparent border-none outline-none focus:bg-indigo-50 ${isMissing && !hasData ? 'text-amber-400' : e.ordersSource === 'auto' ? 'text-sky-600' : 'text-indigo-700'}`}
                             />
@@ -640,6 +643,8 @@ export function HistoricalsSection({ department, location, members, ordersLabel,
                             <input type="number" min="0" step="0.5"
                               value={hoursDraft?.key === `${w}:${name}` ? hoursDraft.text : totalHours > 0 ? Math.round(totalHours * 100) / 100 : ''}
                               placeholder=""
+                              readOnly={isLockedWeek(w)}
+                              title={isLockedWeek(w) ? HISTORICALS_LOCKED_MESSAGE : undefined}
                               // Edits change the Preservation part only; C&U
                               // hours come from the hours upload.
                               onChange={ev => {
@@ -715,6 +720,8 @@ export function HistoricalsSection({ department, location, members, ordersLabel,
                             type="number" min="0"
                             value={val > 0 ? val : ''}
                             placeholder=""
+                            readOnly={isLockedWeek(w)}
+                            title={isLockedWeek(w) ? HISTORICALS_LOCKED_MESSAGE : undefined}
                             onChange={ev => handleReceivedEdit(w, parseInt(ev.target.value) || 0)}
                             className={`hist-input w-full px-2 py-2 text-center text-[11px] font-semibold bg-transparent border-none outline-none focus:bg-emerald-100 ${isOverridden ? 'text-emerald-700' : 'text-indigo-400'}`}
                           />

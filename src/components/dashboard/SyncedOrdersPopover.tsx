@@ -1,5 +1,6 @@
 'use client';
 
+import { HISTORICALS_LOCKED_MESSAGE } from '@/lib/historicalsLock';
 import { useEffect, useState } from 'react';
 import type { AssignedOrderProduct } from '@/lib/assignment-counts';
 import type { OrderAdjustment } from '@/lib/orderAdjustments';
@@ -13,6 +14,8 @@ export interface OrderAdjustProps {
   /** The count after adjustments — what Historicals shows. */
   adjustedCount: number;
   canAdjust:    boolean;
+  /** A manager who could adjust this week if its month weren't locked. */
+  locked:       boolean;
   onChanged:    () => void;
 }
 
@@ -177,6 +180,7 @@ export function SyncedOrdersPopover({ name, department, start, end, syncedCount,
         </div>
 
         <div className="overflow-y-auto px-5 py-3 text-xs">
+          {adjust?.locked && <p className="mb-2 text-amber-700">{HISTORICALS_LOCKED_MESSAGE}.</p>}
           {adjust && (
             <AdjustmentsPanel
               adjust={adjust}
