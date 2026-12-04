@@ -12,7 +12,7 @@
 // glass are built into a piece, but Katana only removes them at fulfillment.
 
 import type { KatanaData, KatanaItem, KatanaVariant } from './katana';
-import { addWeeks, type QueueLine } from './designInventory';
+import { addWeeks, type OrderAddOn, type QueueLine } from './designInventory';
 import { leadWeeksFor, isExcludedSupplier } from './supplierLeadTimes';
 
 // ── Matching order products to Katana variants ───────────────────────────────
@@ -149,6 +149,26 @@ export function matchVariant(idx: KatanaIndex, productTitle: string, variantTitl
     if (v) return { variant: v, substituted: true };
   }
   return exact ? { variant: exact, substituted: false } : null;
+}
+
+// Backings that sit between two panes, so the frame needs a glass set.
+const TWO_PANE_BACKINGS = new Set(['Glass', 'Floating Paper']);
+
+// The glass product whose recipe a line uses. Boutonnieres use the regular 6x8
+// glass recipes: they're sold with single glass even when the backing needs two
+// panes, and Katana's oval Boutonniere Glass is built from rectangle panes.
+// Falls back to what was ordered when Katana has no such recipe.
+function glassProductFor(idx: KatanaIndex, addOn: OrderAddOn, backing: string | null): { product: string; variant: string } {
+  const ordered = { product: addOn.productTitle, variant: addOn.variantTitle ?? '' };
+  const m = addOn.productTitle === 'Boutonniere Glass' && ordered.variant.match(/^(Rectangle|Oval) \/ (Regular Glass|Art Glass)( Set)?$/);
+  if (!m) return ordered;
+  const single = `${m[1]} / 6x8 / ${m[2]}`;
+  const twoPanes = !!m[3] || TWO_PANE_BACKINGS.has(backing ?? '');
+  for (const variant of twoPanes ? [`${single} Set`, single] : [single]) {
+    const match = matchVariant(idx, 'Glass', variant);
+    if (match && idx.recipes.has(match.variant.id)) return { product: 'Glass', variant };
+  }
+  return ordered;
 }
 
 // Recipe → leaf components. Sub-assemblies (an ingredient with its own
@@ -347,7 +367,10 @@ export function buildOrderPlan(k: KatanaData, location: string, weeks: PlanWeek[
     const ok = addProduct(t, sink, line.product, line.variant);
     const { backingAddOn, glassAddOn } = line.materials ?? {};
     if (backingAddOn) addProduct(t, sink, backingAddOn.productTitle, backingAddOn.variantTitle ?? '');
-    if (glassAddOn)   addProduct(t, sink, glassAddOn.productTitle, glassAddOn.variantTitle ?? '');
+    if (glassAddOn) {
+      const g = glassProductFor(idx, glassAddOn, line.materials?.backing ?? null);
+      addProduct(t, sink, g.product, g.variant);
+    }
     return ok;
   };
 
