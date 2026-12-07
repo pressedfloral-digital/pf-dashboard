@@ -904,7 +904,7 @@ const GEORGIA_PRESERVATION_TEAM: PresTeamMember[] = [
 ];
 
 const UTAH_FULFILLMENT_TEAM: FfTeamMember[] = [
-  { id: 'ut-f1', name: 'Bella DePrima',       ratio: 1.0,  pay: 'hourly' as const, payType: 'hourly' as const, rate: 0, annualSalary: 0, hours: Array(8).fill(8), isManager: true, role: 'master' as const },
+  { id: 'ut-f1', name: 'Bella Potter',        ratio: 1.0,  pay: 'hourly' as const, payType: 'hourly' as const, rate: 0, annualSalary: 0, hours: Array(8).fill(8), isManager: true, role: 'master' as const },
   { id: 'ut-f2', name: 'Warner Neuenschwander',  ratio: 0.5,  pay: 'hourly' as const, payType: 'hourly' as const, rate: 0, annualSalary: 0, hours: Array(8).fill(8), role: 'specialist' as const },
   { id: 'ut-f3', name: 'Owen Shaw',              ratio: 0.35, pay: 'hourly' as const, payType: 'hourly' as const, rate: 0, annualSalary: 0, hours: Array(8).fill(8), role: 'senior' as const },
   { id: 'ut-f4', name: 'Emma Van Dyke',           ratio: 0.37, pay: 'hourly' as const, payType: 'hourly' as const, rate: 0, annualSalary: 0, hours: Array(8).fill(8), role: 'senior' as const },
@@ -4224,7 +4224,7 @@ const UTAH_STAFF: StaffMember[] = [
   { id: 'ut-7',   name: 'Chloe Jensen',           homeDept: 'design',       onCall: false },
   { id: 'ut-p1',  name: 'Katelyn Wilson',          homeDept: 'preservation', onCall: false },
   { id: 'ut-p2',  name: 'Emma Dunakey',            homeDept: 'preservation', onCall: true  },
-  { id: 'ut-f1',  name: 'Bella DePrima',        homeDept: 'fulfillment',  onCall: false },
+  { id: 'ut-f1',  name: 'Bella Potter',         homeDept: 'fulfillment',  onCall: false },
   { id: 'ut-f2',  name: 'Warner Neuenschwander',   homeDept: 'fulfillment',  onCall: false },
   { id: 'ut-f3',  name: 'Owen Shaw',               homeDept: 'fulfillment',  onCall: false },
   { id: 'ut-f4',  name: 'Emma Van Dyke',            homeDept: 'fulfillment',  onCall: false },

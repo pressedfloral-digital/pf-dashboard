@@ -8,7 +8,9 @@ interface Completion { uuid: string; orderProductUuid: string; orderNumber: stri
 const STAFF_NAME_ALIASES: Record<string, string> = {
   'Kathryn Hill':      'Kathryn Sonntag',
   'Chloe Leonard':     'Chloe Jensen',
-  'Izabella De Prima': 'Bella DePrima',
+  'Izabella De Prima': 'Bella Potter',
+  // Bella DePrima is now Bella Potter (renamed in Rippling ~2026-11-16).
+  'Bella DePrima':     'Bella Potter',
   'Mia Legas':         'Mia Legas Boots',
   // PF's own history/assignment fields spell this one inconsistently
   // (lowercase k) on some orders -- Rippling and staff_locations use the

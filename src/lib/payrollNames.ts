@@ -10,6 +10,8 @@ const PAYROLL_NAME_ALIASES: Record<string, string> = {
   'sher taylor': 'Sherilyn Taylor',
   // Georgia Preservation roster nickname; hours and orders land under the full name.
   'bex':         'Becca LaFalce',
+  // Renamed in Rippling ~2026-11-16; older exports still carry the old name.
+  'bella deprima': 'Bella Potter',
 };
 
 /** The roster name for a Rippling name; unchanged when there's no alias. */
