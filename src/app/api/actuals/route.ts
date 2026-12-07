@@ -5,6 +5,7 @@ import { getAccess, forbidden } from '@/lib/routeAccess';
 import { canEditLocation } from '@/lib/permissions';
 import { isNonProductionStaff } from '@/lib/nonProductionStaff';
 import { fetchAllRows } from '@/lib/fetchAllRows';
+import { planOrdersSource } from '@/lib/actualsOrdersSource';
 
 // ── GET /api/actuals?location=Utah&type=preservation&weeks=26 ─────────────────
 // Returns preservation_week_actuals + team_member_week_actuals for a location
@@ -101,22 +102,24 @@ export async function POST(req: NextRequest) {
     }
 
     if (type === 'team') {
-      const { department, memberName, actualHours, actualOrders } = body as {
-        department: string; memberName: string; actualHours: number; actualOrders: number;
+      const { department, memberName, actualHours, actualOrders, ordersEdited } = body as {
+        department: string; memberName: string; actualHours: number; actualOrders: number; ordersEdited?: boolean;
       };
       const { data: existing, error: existingErr } = await supabase
         .from('team_member_week_actuals')
-        .select('actual_orders, orders_source')
+        .select('actual_orders, orders_source, synced_orders')
         .eq('location', location)
         .eq('department', department)
         .eq('week_of', weekOf)
         .eq('member_name', memberName)
         .maybeSingle();
       if (existingErr) throw existingErr;
-      const ordersChanged = Number(existing?.actual_orders ?? 0) !== Number(actualOrders);
-      // Auto-synced order counts can only be overridden by an admin — everyone
-      // else can see the orders behind them and ask an admin to correct it.
-      if (existing?.orders_source === 'auto' && ordersChanged && access.role !== 'admin') {
+      const plan = planOrdersSource({
+        existing, department, actualOrders,
+        ordersEdited: ordersEdited === true,
+        isAdmin: access.role === 'admin',
+      });
+      if (plan.needsAdmin) {
         return NextResponse.json({ error: 'Only an admin can change an auto-synced order count' }, { status: 403 });
       }
       const { error } = await supabase
@@ -128,10 +131,9 @@ export async function POST(req: NextRequest) {
           actual_orders: actualOrders,
           // Typing an order count locks it — the automated production sync
           // (src/app/api/cron/sync-production-actuals) skips any row not
-          // marked 'auto', so this edit will never be silently overwritten by
-          // the next sync. An hours-only edit leaves the orders unlocked, so
-          // entering hours never blocks (or freezes) the synced count.
-          orders_source: ordersChanged ? 'manual' : (existing?.orders_source ?? 'auto'),
+          // marked 'auto', so a manual entry is never overwritten by the
+          // next sync. See planOrdersSource for the hours-only cases.
+          orders_source: plan.ordersSource,
           entered_by: userId,
           updated_at: new Date().toISOString(),
         }, { onConflict: 'location,department,week_of,member_name' });
