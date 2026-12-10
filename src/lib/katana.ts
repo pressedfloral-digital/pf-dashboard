@@ -15,7 +15,7 @@ const STOCK_REVALIDATE = 300;
 
 function apiKey(): string {
   const key = process.env.KATANA_API_KEY ?? process.env.Katana_Inventory_API_KEY;
-  if (!key) throw new Error('Katana is not configured. Set Katana_Inventory_API_KEY.');
+  if (!key) throw new Error('Katana is not configured. Set KATANA_API_KEY.');
   return key;
 }
 

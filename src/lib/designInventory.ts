@@ -92,8 +92,12 @@ export interface OrderAddOn {
   variantTitle:  string | null;
 }
 
-// Products with no backing or glass at all.
-const NO_BACKING_GLASS = new Set(['Custom Ornament', 'Custom Paw Print Ornament', 'Custom Mini Frame']);
+// Products with no backing or glass at all. Resin jewelry has no size, so
+// without this it would claim a frame's backing/glass on the same order.
+const NO_BACKING_GLASS = new Set([
+  'Custom Ornament', 'Custom Paw Print Ornament', 'Custom Mini Frame',
+  'Custom Resin Locket', 'Custom Resin Necklace', 'Custom Ring',
+]);
 // Products whose own variant is "Color / Backing / Glass".
 const BACKING_GLASS_IN_VARIANT = new Set(['Custom Square Single', 'Custom Footprint Frame']);
 

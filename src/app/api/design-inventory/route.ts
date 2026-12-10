@@ -200,16 +200,17 @@ export async function GET(req: NextRequest) {
     // One set across both, so an order with a designed frame and a scheduled
     // one never pairs both with the same backing or glass. Designed lines
     // pick first: their add-ons are already built in.
+    // Within each group, sized lines pick first, so a line with no size (which
+    // matches an add-on of any size) can't take a sized frame's add-on.
+    const sizedFirst = (ls: QueueLine[]) => [...ls.filter(l => l.size), ...ls.filter(l => !l.size)];
     const usedAddOns = new Set<string>();
-    for (const line of designedLines) {
+    for (const line of sizedFirst(designedLines)) {
       line.materials = matchMaterials(line, addOnsByOrder[line.orderNumber]?.addOns ?? null, usedAddOns);
     }
     let unknownLines = 0;
-    for (const w of weeks) {
-      for (const line of w.lines) {
-        line.materials = matchMaterials(line, addOnsByOrder[line.orderNumber]?.addOns ?? null, usedAddOns);
-        if (line.materials.addOnsUnknown) unknownLines++;
-      }
+    for (const line of sizedFirst(weeks.flatMap(w => w.lines))) {
+      line.materials = matchMaterials(line, addOnsByOrder[line.orderNumber]?.addOns ?? null, usedAddOns);
+      if (line.materials.addOnsUnknown) unknownLines++;
     }
     const fetchedTimes = scheduledNums.map(n => addOnsByOrder[n]?.fetchedAt).filter((t): t is string => !!t).sort();
 
@@ -253,7 +254,9 @@ export async function GET(req: NextRequest) {
         refreshHours:  ADDONS_REFRESH_HOURS,
       },
     };
-    await saveSnapshot(location, payload);
+    // A build without Katana isn't a successful one: keep the last saved copy
+    // (which has the order list) rather than replace it.
+    if (orderPlan) await saveSnapshot(location, payload);
     return NextResponse.json(payload);
   } catch (e) {
     return NextResponse.json({ error: String(e) }, { status: 500 });
