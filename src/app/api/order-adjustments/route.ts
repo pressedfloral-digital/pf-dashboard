@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@clerk/nextjs/server';
 import { supabase } from '@/lib/supabase';
-import { netAdjustment, normalizeOrderName, type OrderAdjustment } from '@/lib/orderAdjustments';
+import { ADJUSTMENT_EDIT_WINDOW_DAYS as EDIT_WINDOW_DAYS, netAdjustment, normalizeOrderName, type OrderAdjustment } from '@/lib/orderAdjustments';
 
 // Add or remove order numbers from an auto-synced Historicals order count
 // (see src/lib/orderAdjustments.ts). Admins can adjust any location; general
@@ -9,9 +9,8 @@ import { netAdjustment, normalizeOrderName, type OrderAdjustment } from '@/lib/o
 
 const DEPARTMENTS = ['design', 'preservation', 'fulfillment'];
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
-// Same edit window /api/actuals enforces for everyone; admins are exempt
-// here so older weeks can still be corrected.
-const EDIT_WINDOW_DAYS = 31;
+// Managers and GMs get ADJUSTMENT_EDIT_WINDOW_DAYS; admins are exempt so older
+// weeks can still be corrected.
 
 interface Editor {
   userId:   string;
