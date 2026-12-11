@@ -13,6 +13,7 @@ import { DeptKpiBars } from './DeptKpiBars';
 import { useKpiMetrics } from '@/hooks/useKpiMetrics';
 import { useScheduleSettings, usePaidHolidays } from './useScheduleSettings';
 import { getMondayDate, isoMonday, isoMondayFromDate, getWeekLabel, getMonthKey, getISOWeekNumber } from '@/lib/weekDates';
+import { publishedDesignMonday } from '@/lib/publishedBloomUpdate';
 import { InputModeToggle, round2, hoursFromOutput, type InputMode } from './InputModeToggle';
 import { applyWrites, type BatchWrite } from '@/lib/batchGoals';
 import { distributeHours, resolveDayHours, resolveWeekHours, resolveWeekHoursBoth, isWithinEmployment, applyTimeOff, hoursOffOn, baseDailyArray, WEEKDAY_LABELS, type DailyHoursMap, type ScheduleRule } from '@/lib/scheduleResolution';
@@ -4899,10 +4900,11 @@ export function SchedulePage({
         if (latest) {
           // Weeks are counted from the Monday of the week it was sent, same as
           // when the update was locked in.
-          const sentMonday = isoMondayFromDate(new Date(latest.sent_at));
           latest.rows.forEach(row => {
+            const promisedByDate = publishedDesignMonday(location, latest.sent_at, row.weeksUntilDesigned);
+            if (!promisedByDate) return;
             map[row.weekOf] = {
-              promisedByDate:     addDays(sentMonday, row.weeksUntilDesigned * 7),
+              promisedByDate,
               promisedWeeks:      row.weeksUntilDesigned,
               lastConfirmedWeeks: row.weeksUntilDesigned,
               lastConfirmedAt:    latest.sent_at,
