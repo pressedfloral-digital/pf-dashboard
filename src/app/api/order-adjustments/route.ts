@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@clerk/nextjs/server';
 import { supabase } from '@/lib/supabase';
-import { ADJUSTMENT_EDIT_WINDOW_DAYS as EDIT_WINDOW_DAYS, netAdjustment, normalizeOrderName, type OrderAdjustment } from '@/lib/orderAdjustments';
+import { HISTORICALS_EDIT_WINDOW_DAYS, isWithinEditWindow } from '@/lib/historicalsEditWindow';
+import { netAdjustment, normalizeOrderName, type OrderAdjustment } from '@/lib/orderAdjustments';
 
 // Add or remove order numbers from an auto-synced Historicals order count
 // (see src/lib/orderAdjustments.ts). Admins can adjust any location; general
@@ -9,8 +10,8 @@ import { ADJUSTMENT_EDIT_WINDOW_DAYS as EDIT_WINDOW_DAYS, netAdjustment, normali
 
 const DEPARTMENTS = ['design', 'preservation', 'fulfillment'];
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
-// Managers and GMs get ADJUSTMENT_EDIT_WINDOW_DAYS; admins are exempt so older
-// weeks can still be corrected.
+// Managers and GMs get the Historicals edit window (historicalsEditWindow.ts);
+// admins are exempt so older weeks can still be corrected.
 
 interface Editor {
   userId:   string;
@@ -38,9 +39,8 @@ function permissionError(editor: Editor, location: string, weekOf: string): Next
   if (editor.location !== location) {
     return NextResponse.json({ error: `You can only adjust ${editor.location ?? 'your own location'}'s order counts` }, { status: 403 });
   }
-  const daysAgo = (Date.now() - new Date(`${weekOf}T12:00:00`).getTime()) / 86_400_000;
-  if (daysAgo > EDIT_WINDOW_DAYS) {
-    return NextResponse.json({ error: `Cannot adjust weeks older than ${EDIT_WINDOW_DAYS} days — ask an admin` }, { status: 403 });
+  if (!isWithinEditWindow(weekOf)) {
+    return NextResponse.json({ error: `Cannot adjust weeks older than ${HISTORICALS_EDIT_WINDOW_DAYS} days — ask an admin` }, { status: 403 });
   }
   return null;
 }
