@@ -9,7 +9,7 @@ import { MemberTierBadges } from './MemberTierBadge';
 import { SyncedOrdersPopover } from './SyncedOrdersPopover';
 import { PtoCpoInfo } from './PtoCpoInfo';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
-import { netAdjustment, type OrderAdjustment } from '@/lib/orderAdjustments';
+import { ADJUSTMENT_EDIT_WINDOW_DAYS, netAdjustment, type OrderAdjustment } from '@/lib/orderAdjustments';
 import { HelpTip } from './HelpTip';
 
 interface TeamMember {
@@ -94,7 +94,7 @@ export function HistoricalsSection({ department, location, members, ordersLabel,
   );
   const [loadedAt] = useState(() => Date.now());
   const canAdjustWeek = (weekOf: string) =>
-    canAdjustLocation && (isAdmin || (loadedAt - new Date(weekOf + 'T12:00:00').getTime()) / 86_400_000 <= 31);
+    canAdjustLocation && (isAdmin || (loadedAt - new Date(weekOf + 'T12:00:00').getTime()) / 86_400_000 <= ADJUSTMENT_EDIT_WINDOW_DAYS);
   const [adjustments, setAdjustments] = useState<OrderAdjustment[]>([]);
   const loadAdjustments = () => {
     if (department === 'resin') return;
