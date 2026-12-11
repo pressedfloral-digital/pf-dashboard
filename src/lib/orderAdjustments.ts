@@ -9,11 +9,6 @@
 //
 // No server imports here — HistoricalsSection uses these helpers client-side.
 
-/** Managers and GMs can adjust a week's orders for this many days after its
- *  Monday (about two months). Admins can adjust any week. Shared so the page
- *  and /api/order-adjustments always agree. */
-export const ADJUSTMENT_EDIT_WINDOW_DAYS = 62;
-
 export interface OrderAdjustment {
   id:              string;
   location:        string;

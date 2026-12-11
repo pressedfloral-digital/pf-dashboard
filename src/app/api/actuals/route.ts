@@ -5,6 +5,7 @@ import { getAccess, forbidden } from '@/lib/routeAccess';
 import { canEditLocation } from '@/lib/permissions';
 import { isNonProductionStaff } from '@/lib/nonProductionStaff';
 import { fetchAllRows } from '@/lib/fetchAllRows';
+import { HISTORICALS_EDIT_WINDOW_DAYS, isWithinEditWindow } from '@/lib/historicalsEditWindow';
 
 // ── GET /api/actuals?location=Utah&type=preservation&weeks=26 ─────────────────
 // Returns preservation_week_actuals + team_member_week_actuals for a location
@@ -73,20 +74,16 @@ export async function POST(req: NextRequest) {
 
   const body = await req.json() as Record<string, unknown>;
   const { type, location, weekOf } = body as { type: string; location: string; weekOf: string };
-  const department = (body as { department?: string }).department;
 
   // Admins edit both locations; GMs/managers only their own (canEditLocation).
   if (!access.permissions.canEditHistoricals || !canEditLocation(access.permissions, location)) {
     return forbidden(`You can't edit ${location ?? 'this location'}'s historicals`);
   }
 
-  // Enforce edit window — Resin gets a longer window since its queue-based
-  // turnaround means actuals often get entered further after the fact.
-  const weekDate = new Date(weekOf + 'T12:00:00');
-  const daysDiff = (Date.now() - weekDate.getTime()) / (1000 * 60 * 60 * 24);
-  const editWindowDays = department === 'Resin' ? 62 : 31;
-  if (daysDiff > editWindowDays) {
-    return NextResponse.json({ error: `Cannot edit actuals older than ${editWindowDays} days` }, { status: 403 });
+  // Same window as order adjustments, so a week whose orders can still be
+  // corrected can have its hours corrected too (historicalsEditWindow.ts).
+  if (!isWithinEditWindow(weekOf)) {
+    return NextResponse.json({ error: `Cannot edit actuals older than ${HISTORICALS_EDIT_WINDOW_DAYS} days` }, { status: 403 });
   }
 
   try {
