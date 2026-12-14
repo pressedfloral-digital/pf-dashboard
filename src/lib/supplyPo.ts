@@ -103,6 +103,10 @@ export interface Settings {
   // from need-only / cover 4 (what po_fit_to_target.py actually did).
   fillFrom:          'coverMinus1' | 'cover4';
   excludeBoutonnieres: boolean; // reproduces the pre-fix reference
+  // Oval frames used to add 2 hanging hardware (HNGHRD) each. It ships with
+  // every oval frame, so it's never demand or a PO line. True only to
+  // reproduce cycles built before that (the Dec 3 regression).
+  legacyHangingHardware: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -121,7 +125,13 @@ export const DEFAULT_SETTINGS: Settings = {
   neededSoonWeeks:   4,
   fillFrom:          'coverMinus1',
   excludeBoutonnieres: false,
+  legacyHangingHardware: false,
 };
+
+// Parts the supplier ships with another part, so never ordered on their own:
+// no demand, no PO line, and left out of totals, run-low checks and warnings.
+// HNGHRD (hanging hardware) comes with every oval frame.
+export const SUPPLIED_WITH_FRAME = new Set(['HNGHRD']);
 
 // "Their curve at ~half" — the plan sheet's 12-Month Options tab, Every PO
 // (both suppliers, both locations). Seed values; edits are saved in
@@ -174,7 +184,7 @@ export function targetFor(targets: { date: string; target: number }[], poDate: s
 
 // ── Demand: queue row → parts (model.py parts()) ─────────────────────────────
 
-export function parts(r: QueueRow, opts: { excludeBoutonnieres?: boolean } = {}): [string, number][] {
+export function parts(r: QueueRow, opts: { excludeBoutonnieres?: boolean; legacyHangingHardware?: boolean } = {}): [string, number][] {
   let p = r.product ?? '';
   const sh = r.shape ?? '';
   let size = r.size ?? '';
@@ -193,7 +203,8 @@ export function parts(r: QueueRow, opts: { excludeBoutonnieres?: boolean } = {})
     if (oval) {
       const c = OC[col];
       if (c) out.push([`FC-OVL-${z}-${c}`, 1], [`RING-${z}-${c}`, 1]);
-      out.push(['HNGHRD', 2]);
+      // Hanging hardware ships with the oval frame; only old cycles counted it.
+      if (opts.legacyHangingHardware) out.push(['HNGHRD', 2]);
     } else {
       let c: string | undefined;
       if (col in PRM) { c = PRM[col]; out.push([`FC-RCT-PRM-${z}-${c}`, 1]); }
@@ -331,7 +342,7 @@ export function buildTimeline(
   const cnt = new Map<string, number>();
   for (const q of input.queue) {
     cnt.set(q.designWeek, (cnt.get(q.designWeek) ?? 0) + 1);
-    for (const [sku, n] of parts(q, { excludeBoutonnieres: s.excludeBoutonnieres })) {
+    for (const [sku, n] of parts(q, { excludeBoutonnieres: s.excludeBoutonnieres, legacyHangingHardware: s.legacyHangingHardware })) {
       if (!invSkus.has(sku)) {
         if (!known.has(sku)) unmapped.set(sku, (unmapped.get(sku) ?? 0) + n);
         continue;
@@ -523,13 +534,16 @@ export function buildLocation(
   forecast: Map<string, number>, poDate: string, target: number, s: Settings, fillOrder?: FillOrder,
 ): LocationResult {
   // Katana exports can list a SKU twice; keep the first, like the reference.
+  // Parts that ship with a frame are never ours to order, so they're dropped
+  // here: no safety-stock buy, run-low date, price or warning.
   const seen = new Set<string>();
-  const inv = input.inventory.filter(i => !seen.has(i.sku) && seen.add(i.sku));
+  const inv = input.inventory.filter(i =>
+    (s.legacyHangingHardware || !SUPPLIED_WITH_FRAME.has(i.sku)) && !seen.has(i.sku) && seen.add(i.sku));
   const adjBySku = new Map<string, number>();
   for (const a of input.adjustments) adjBySku.set(a.sku, (adjBySku.get(a.sku) ?? 0) + a.qty);
   const designedBySku = new Map<string, number>();
   for (const r of input.designed ?? []) {
-    for (const [sku, n] of parts(r, { excludeBoutonnieres: s.excludeBoutonnieres })) designedBySku.set(sku, (designedBySku.get(sku) ?? 0) + n);
+    for (const [sku, n] of parts(r, { excludeBoutonnieres: s.excludeBoutonnieres, legacyHangingHardware: s.legacyHangingHardware })) designedBySku.set(sku, (designedBySku.get(sku) ?? 0) + n);
   }
 
   const start = mondayOfIso(poDate);

@@ -97,6 +97,7 @@ export async function POST(req: NextRequest) {
           neededSoonWeeks: pos(s.neededSoonWeeks, cur.neededSoonWeeks),
           fillFrom:        s.fillFrom === 'cover4' ? 'cover4' : s.fillFrom === 'coverMinus1' ? 'coverMinus1' : cur.fillFrom,
           excludeBoutonnieres: false,  // regression-only; never saved on
+          legacyHangingHardware: false, // regression-only; never saved on
         };
         if (next.maxCoverWeeks < next.minCoverWeeks) return NextResponse.json({ error: 'Max cover must be at least min cover' }, { status: 400 });
         await writeSetting('Global', KEYS.settings, next, userId);
