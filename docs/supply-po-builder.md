@@ -26,6 +26,7 @@ To record a cycle placed outside the tool, or an off-cycle PO such as a mini PO 
 |---|---|---|
 | Stock | Katana API `/inventory` per location | In stock, Expected, Safety stock (`safety_stock_level`), Average cost. **Committed is never used.** Only SKUs whose default supplier is Border and Square or InLine Ovals. |
 | Design queue | The Inventory tab's last saved schedule (`pf_inventory_snapshots`) | Same rows as the tab's *Download CSV*. |
+| Designed, not shipped | The same saved schedule (`designedLines`) | Frames already designed but not yet shipped. Their parts are subtracted from Katana's In stock (see below). |
 | Forecast + prices | Uploaded plan workbook, saved in `schedule_settings` (Global / `supplyPoPlan`) | *Design Forecast*: Week of, Utah lines, Georgia lines. *Recommended PO Lines*: median Unit cost per SKU. |
 | Spending targets | Seeded from "Their curve at ~half" (26 POs, $718,172); edits saved in `schedule_settings` (Global / `supplyPoTargets`) | Editable by admins under *Spending targets & settings*. |
 | Manual adjustments | `schedule_settings` (per location / `supplyPoAdjustments`) | |
@@ -40,6 +41,10 @@ The Katana API key is the existing server-side `KATANA_API_KEY`. It never reache
   - Weeks run from the Monday of the PO week through the horizon.
   - The queue is treated as complete through the last "full" week: on or after the first-full-week setting, with at least 90% of the plan's lines.
   - After that week, any planned lines above the queue's are added at the queue's average part mix.
+- **Designed, not shipped.** Katana keeps counting a frame's parts in stock until the order ships, even though they're already built into the piece. So each designed, not-shipped line goes through `parts()`, and those parts come out of In stock (after manual adjustments). This is the same thing the What to order view does.
+  - Stock never goes below zero this way. If designed pieces use more than Katana shows, it's listed under *Designed pieces use more than Katana has*.
+  - A SKU that's already negative in Katana stays negative, so the *Negative stock* warning still catches POs that arrived but weren't received.
+  - A saved schedule from before this was tracked has no designed lines. The builder warns, and you can reload that location on the Inventory tab and rebuild.
 - **Routing.** InLine Ovals now supplies oval and ornament glass only (`OVL-*-ART-GLASS`, `OVL-*-REG-FRONT`, `OVL-*-REG-BACK`, `ORN-GLASS`). Any other part whose Katana default supplier is still InLine is "moved": it goes on the B&S PO and gets only 4 weeks of cover.
 - **Quantity.** Need = demand through (PO date + planning lead + cover) + safety stock − (in stock + expected), clipped at 0 and rounded up.
 - **Cover search.**
@@ -80,6 +85,7 @@ Admins can change these under *Spending targets & settings*. They're saved in `s
 - **The exact fill starts from cover − 1.** The scripts actually started from need-only (4 weeks), because of how `po(loc, 0, maxcov=cov-1)` returns early. Starting from cover − 1 adds smaller steps, so the total lands closer to the target. Choose *need-only* in settings to get the old behavior.
 - **The 3% overshoot cap is new.** It's the rule that would have trimmed Georgia's Dec 3 overshoot (4.6% over its location target).
 - **Need over target now orders the full need.** The scripts stopped part-way through the need.
+- **Designed, not-shipped frames are subtracted from stock.** The scripts used Katana's In stock as is, so they could under-order while those orders were waiting to ship.
 
 ## Tests
 

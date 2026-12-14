@@ -34,7 +34,7 @@ export function exportSupplyPo(result: CycleResult, lines: Line[], opts: { planT
         l.sku, l.name, l.inStock, l.expected, l.safety, l.demandToArrival, l.runLow ?? '', l.flag ?? '',
         l.qty, Math.round(l.unit * 10000) / 10000, { f: `I${r}*J${r}` },
         opts.katanaPrices[l.location]?.[l.sku] ?? '', l.priceSource,
-        [l.moved ? 'InLine part ordered from B&S (4 wks cover)' : '', l.adjustment ? `adjusted ${l.adjustment > 0 ? '+' : ''}${l.adjustment}` : ''].filter(Boolean).join('; '),
+        [l.moved ? 'InLine part ordered from B&S (4 wks cover)' : '', l.adjustment ? `adjusted ${l.adjustment > 0 ? '+' : ''}${l.adjustment}` : '', l.designedUse ? `${l.designedUse} in designed, not-shipped frames subtracted` : ''].filter(Boolean).join('; '),
       ]);
     });
     const last = g.lines.length + 1;

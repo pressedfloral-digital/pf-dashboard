@@ -77,6 +77,10 @@ export interface LocationInput {
   // isn't here is "unmapped" (naming drift); one that is here but belongs to
   // another supplier is simply not ours to order.
   knownSkus:   string[];
+  // Already designed, not shipped: the parts are built into the piece, but
+  // Katana keeps counting them in stock until the order ships, so they're
+  // subtracted from In stock (never below zero). Same rows as the queue.
+  designed?:   QueueRow[];
 }
 
 export interface ForecastWeek { weekOf: string; Utah: number | null; Georgia: number | null }
@@ -391,8 +395,9 @@ interface Sku {
   item:     InvItem;
   orderFrom: Supplier;
   moved:    boolean;
-  inStock:  number;       // after manual adjustments
+  inStock:  number;       // after manual adjustments and designed pieces
   adjustment: number;
+  designedUse: number;    // subtracted for designed, not-shipped pieces
   unit:     number;
   priceSource: PriceSource;
   runLow:   string | null;
@@ -423,8 +428,10 @@ export interface Line {
   katanaSupplier: Supplier;
   orderFrom:    Supplier;
   moved:        boolean;
-  inStock:      number;       // adjusted
+  inStock:      number;       // after adjustments and designed pieces
+  katanaInStock: number;      // Katana's own figure
   adjustment:   number;
+  designedUse:  number;       // subtracted for designed, not-shipped pieces
   expected:     number;
   safety:       number;
   demandToArrival: number;
@@ -449,6 +456,10 @@ export interface LocationResult {
   lines:       Line[];        // every SKU with an order quantity or a flag
   unmapped:    { sku: string; units: number }[];
   negativeStock: { sku: string; inStock: number }[];
+  // Designed pieces use more than Katana (+ adjustments) has: stock is
+  // treated as 0, and the excess is shown here.
+  designedOverStock: { sku: string; stock: number; designedUse: number }[];
+  designedLines: number;
   noCover:     { sku: string; name: string }[];
   adjustments: Adjustment[];
 }
@@ -516,6 +527,10 @@ export function buildLocation(
   const inv = input.inventory.filter(i => !seen.has(i.sku) && seen.add(i.sku));
   const adjBySku = new Map<string, number>();
   for (const a of input.adjustments) adjBySku.set(a.sku, (adjBySku.get(a.sku) ?? 0) + a.qty);
+  const designedBySku = new Map<string, number>();
+  for (const r of input.designed ?? []) {
+    for (const [sku, n] of parts(r, { excludeBoutonnieres: s.excludeBoutonnieres })) designedBySku.set(sku, (designedBySku.get(sku) ?? 0) + n);
+  }
 
   const start = mondayOfIso(poDate);
   const tl = buildTimeline(input, new Set(inv.map(i => i.sku)), forecast, start, s);
@@ -523,8 +538,13 @@ export function buildLocation(
   const skus: Sku[] = inv.map(item => {
     const { orderFrom, moved } = route(item);
     const adjustment = adjBySku.get(item.sku) ?? 0;
+    const designedUse = designedBySku.get(item.sku) ?? 0;
+    const base = item.inStock + adjustment;
+    // Negative in Katana itself stays negative (a PO not received); designed
+    // pieces only take stock down to zero, like the What to order view.
+    const inStock = base < 0 ? base : Math.max(0, base - designedUse);
     const p = prices.get(item.sku) ?? { unit: 0, source: 'none' as const };
-    return { item, orderFrom, moved, adjustment, inStock: item.inStock + adjustment, unit: p.unit, priceSource: p.source, runLow: null };
+    return { item, orderFrom, moved, adjustment, designedUse, inStock, unit: p.unit, priceSource: p.source, runLow: null };
   });
 
   // Run-low: first week where stock + on order − demand < safety stock,
@@ -593,7 +613,7 @@ export function buildLocation(
     lines.push({
       location: loc, sku: k.item.sku, name: k.item.name, variantId: k.item.variantId,
       katanaSupplier: k.item.supplier, orderFrom: k.orderFrom, moved: k.moved,
-      inStock: k.inStock, adjustment: k.adjustment, expected: k.item.expected, safety: k.item.safety,
+      inStock: k.inStock, katanaInStock: k.item.inStock, adjustment: k.adjustment, designedUse: k.designedUse, expected: k.item.expected, safety: k.item.safety,
       demandToArrival: Math.round(cd(tl, k.item.sku, arrival) * 100) / 100,
       runLow: k.runLow, arrival, flag, needQty: need[i], qty: q[i], unit: k.unit, priceSource: k.priceSource,
     });
@@ -605,6 +625,9 @@ export function buildLocation(
     lines,
     unmapped: [...tl.unmapped].map(([sku, units]) => ({ sku, units })).sort((a, b) => b.units - a.units),
     negativeStock: skus.filter(k => k.inStock < 0).map(k => ({ sku: k.item.sku, inStock: k.inStock })),
+    designedOverStock: skus.filter(k => k.designedUse > 0 && k.item.inStock + k.adjustment >= 0 && k.designedUse > k.item.inStock + k.adjustment)
+      .map(k => ({ sku: k.item.sku, stock: k.item.inStock + k.adjustment, designedUse: k.designedUse })),
+    designedLines: input.designed?.length ?? 0,
     noCover: skus.filter(k => tl.queueSkus.has(k.item.sku) && k.inStock === 0 && k.item.expected === 0 && k.item.safety === 0)
       .map(k => ({ sku: k.item.sku, name: k.item.name })),
     adjustments: input.adjustments,

@@ -32,8 +32,8 @@ export async function GET() {
       runs: runs.runs,
       runsError: runs.error,
       queue: {
-        Utah:    utQ ? { generatedAt: utQ.generatedAt, rows: utQ.rows.length } : null,
-        Georgia: gaQ ? { generatedAt: gaQ.generatedAt, rows: gaQ.rows.length } : null,
+        Utah:    utQ ? { generatedAt: utQ.generatedAt, rows: utQ.rows.length, designed: utQ.designed?.length ?? null } : null,
+        Georgia: gaQ ? { generatedAt: gaQ.generatedAt, rows: gaQ.rows.length, designed: gaQ.designed?.length ?? null } : null,
       },
       access: { isAdmin: acc.isAdmin, canEditUtah: acc.canEdit('Utah'), canEditGeorgia: acc.canEdit('Georgia') },
     });

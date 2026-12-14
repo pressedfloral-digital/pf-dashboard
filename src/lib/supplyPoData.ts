@@ -143,13 +143,14 @@ export async function loadSupplyInventory(location: Location): Promise<SupplyInv
 interface SnapshotShape {
   generatedAt: string;
   weeks: { weekOf: string; lines: QueueLine[] }[];
+  // Already designed, not shipped. Absent on copies saved before the
+  // Inventory tab tracked them.
+  designedLines?: QueueLine[];
 }
 
-// The same columns the Inventory tab's "Download CSV" writes. A product with
-// no backing/glass is "N/A" there, which the reference read as empty.
-export function queueRows(snapshot: SnapshotShape): QueueRow[] {
-  return snapshot.weeks.flatMap(w => w.lines.map(l => ({
-    designWeek:   w.weekOf,
+function toRow(l: QueueLine, designWeek: string): QueueRow {
+  return {
+    designWeek,
     orderNumber:  l.orderNumber,
     product:      l.product,
     shape:        l.shape,
@@ -160,13 +161,31 @@ export function queueRows(snapshot: SnapshotShape): QueueRow[] {
     glass:        l.materials?.glass ?? '',
     intakeDate:   l.intakeDate,
     intakeSource: l.intakeSource === 'bouquetReceived' ? 'Bouquet received' : 'Event date (est.)',
-  })));
+  };
 }
 
-export async function loadQueue(location: Location): Promise<{ rows: QueueRow[]; generatedAt: string } | null> {
+// The same columns the Inventory tab's "Download CSV" writes. A product with
+// no backing/glass is "N/A" there, which the reference read as empty.
+export function queueRows(snapshot: SnapshotShape): QueueRow[] {
+  return snapshot.weeks.flatMap(w => w.lines.map(l => toRow(l, w.weekOf)));
+}
+
+export interface SavedQueue {
+  rows:        QueueRow[];
+  // Designed, not-shipped pieces whose parts come out of Katana stock;
+  // null when the saved copy predates them.
+  designed:    QueueRow[] | null;
+  generatedAt: string;
+}
+
+export async function loadQueue(location: Location): Promise<SavedQueue | null> {
   const snap = await loadSnapshot<SnapshotShape>(location);
   if (!snap?.weeks) return null;
-  return { rows: queueRows(snap), generatedAt: snap.generatedAt };
+  return {
+    rows: queueRows(snap),
+    designed: snap.designedLines ? snap.designedLines.map(l => toRow(l, '')) : null,
+    generatedAt: snap.generatedAt,
+  };
 }
 
 // ── Run history ──────────────────────────────────────────────────────────────

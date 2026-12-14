@@ -36,6 +36,7 @@ export async function POST(req: NextRequest) {
     const locations = {} as Record<Location, LocationInput>;
     const katana = {} as Record<Location, SupplyInventory>;
     const queueAsOf = {} as Record<Location, string>;
+    const noDesigned: Location[] = [];
     for (const loc of LOCATIONS) {
       const queue = await loadQueue(loc);
       if (!queue) {
@@ -46,7 +47,9 @@ export async function POST(req: NextRequest) {
       katana[loc] = await loadSupplyInventory(loc);
       locations[loc] = {
         inventory: katana[loc].inventory, queue: queue.rows, adjustments: await loadAdjustments(loc), knownSkus: katana[loc].knownSkus,
+        designed: queue.designed ?? [],
       };
+      if (!queue.designed) noDesigned.push(loc);
       queueAsOf[loc] = queue.generatedAt;
     }
 
@@ -69,7 +72,10 @@ export async function POST(req: NextRequest) {
         queue: queueAsOf,
         plan: plan ? { fileName: plan.fileName, uploadedAt: plan.uploadedAt } : null,
       },
-      warnings: plan ? [] : ['No plan sheet uploaded: no forecast top-up past the queue, and prices fall back to Katana average cost.'],
+      warnings: [
+        ...(plan ? [] : ['No plan sheet uploaded: no forecast top-up past the queue, and prices fall back to Katana average cost.']),
+        ...noDesigned.map(l => `${l}'s saved schedule predates designed-piece tracking, so designed, not-shipped frames aren't subtracted from stock. Reload ${l} on the Inventory tab and rebuild.`),
+      ],
     });
   } catch (e) {
     return NextResponse.json({ error: String(e instanceof Error ? e.message : e) }, { status: 502 });

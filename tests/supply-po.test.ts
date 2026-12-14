@@ -285,3 +285,21 @@ test('buildCycle splits by bouquets received and sums both locations', () => {
   assert.equal(r.split.raisedToMinimum, 'Georgia');
   assert.equal(r.total, r.locations.Utah.total + r.locations.Georgia.total);
 });
+
+test('designed, not-shipped pieces come out of stock (never below 0) and raise the order', () => {
+  const inv = [item('FC-RCT-1620-WB', { inStock: 30 }), item('STK-16-WB', { inStock: 5 }), item('STK-20-WB', { inStock: -2 })];
+  const s = { ...DEFAULT_SETTINGS, ...S };
+  const designed = Array.from({ length: 4 }, () => row({ designWeek: '' }));   // 4 frames: 4 FC, 8 + 8 sticks
+  const base = buildLocation('Utah', loc({ inv, perWeek: 5 }), prices(inv), new Map(), PO, 0, s);
+  const r = buildLocation('Utah', { ...loc({ inv, perWeek: 5 }), designed }, prices(inv), new Map(), PO, 0, s);
+  const line = (x: typeof r, sku: string) => x.lines.find(l => l.sku === sku)!;
+  assert.equal(line(r, 'FC-RCT-1620-WB').inStock, 26);
+  assert.equal(line(r, 'FC-RCT-1620-WB').katanaInStock, 30);
+  assert.equal(line(r, 'FC-RCT-1620-WB').designedUse, 4);
+  assert.equal(line(r, 'FC-RCT-1620-WB').qty, line(base, 'FC-RCT-1620-WB').qty + 4);
+  assert.equal(line(r, 'STK-16-WB').inStock, 0);                       // 5 − 8, floored
+  assert.deepEqual(r.designedOverStock, [{ sku: 'STK-16-WB', stock: 5, designedUse: 8 }]);
+  assert.equal(line(r, 'STK-20-WB').inStock, -2);                      // Katana negative stays visible
+  assert.deepEqual(r.negativeStock, [{ sku: 'STK-20-WB', inStock: -2 }]);
+  assert.equal(r.designedLines, 4);
+});

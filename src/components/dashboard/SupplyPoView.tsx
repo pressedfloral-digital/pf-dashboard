@@ -22,7 +22,7 @@ interface State {
   plan: PlanMeta | null;
   adjustments: Record<Location, Adjustment[]>;
   runs: RunRecord[]; runsError: string | null;
-  queue: Record<Location, { generatedAt: string; rows: number } | null>;
+  queue: Record<Location, { generatedAt: string; rows: number; designed: number | null } | null>;
   access: { isAdmin: boolean; canEditUtah: boolean; canEditGeorgia: boolean };
 }
 interface Build {
@@ -275,7 +275,12 @@ function Setup(p: {
           <div className="font-semibold text-slate-700"><HelpTip id="inv.supplyPo.queue">Design queue</HelpTip></div>
           {(['Utah', 'Georgia'] as const).map(loc => (
             <div key={loc} className="text-slate-600">
-              {loc}: {state.queue[loc] ? <>{state.queue[loc]!.rows.toLocaleString()} lines, saved {fmtTime(state.queue[loc]!.generatedAt)}</>
+              {loc}: {state.queue[loc] ? <>
+                {state.queue[loc]!.rows.toLocaleString()} lines, saved {fmtTime(state.queue[loc]!.generatedAt)}
+                {state.queue[loc]!.designed === null
+                  ? <span className="text-amber-700"> · designed pieces not tracked in this copy</span>
+                  : <> · {state.queue[loc]!.designed!.toLocaleString()} designed, not shipped (subtracted from stock)</>}
+              </>
                 : <span className="text-rose-600">no saved schedule. Open the {loc} schedule view first.</span>}
             </div>
           ))}
@@ -394,6 +399,15 @@ function Adjustments({ state, onChanged }: { state: State; onChanged: () => void
 }
 
 // ── Review ───────────────────────────────────────────────────────────────────
+
+function stockTitle(l: Line): string | undefined {
+  if (!l.adjustment && !l.designedUse) return undefined;
+  return [
+    `Katana ${qtyFmt(l.katanaInStock)}`,
+    l.adjustment ? `adjusted ${l.adjustment > 0 ? '+' : ''}${l.adjustment}` : null,
+    l.designedUse ? `${qtyFmt(l.designedUse)} in designed, not-shipped frames` : null,
+  ].filter(Boolean).join(', ');
+}
 
 function FlagBadge({ flag }: { flag: Line['flag'] }) {
   if (!flag) return null;
@@ -619,8 +633,8 @@ function Review(p: {
                           {l.moved && <span className="ml-1 text-[10px] text-slate-400" title="Katana's default supplier is InLine Ovals; ordered from B&S with 4 weeks of cover">moved</span>}
                         </td>
                         <td className="px-3 py-1.5 text-slate-600">{l.name}</td>
-                        <td className="px-3 py-1.5 text-right" title={l.adjustment ? `Katana ${l.inStock - l.adjustment}, adjusted ${l.adjustment > 0 ? '+' : ''}${l.adjustment}` : undefined}>
-                          {qtyFmt(l.inStock)}{l.adjustment ? <span className="text-amber-700">*</span> : ''}
+                        <td className="px-3 py-1.5 text-right" title={stockTitle(l)}>
+                          {qtyFmt(l.inStock)}{l.adjustment ? <span className="text-amber-700">*</span> : ''}{l.designedUse ? <span className="text-slate-400">‡</span> : ''}
                         </td>
                         <td className="px-3 py-1.5 text-right">{qtyFmt(l.expected)}</td>
                         <td className="px-3 py-1.5 text-right">{qtyFmt(l.safety)}</td>
@@ -656,7 +670,7 @@ function Review(p: {
           </div>
         );
       })}
-      <div className="text-[11px] text-slate-400">† price not from the plan sheet (Katana average cost, the other location&apos;s, or the family median). * stock includes a manual adjustment.</div>
+      <div className="text-[11px] text-slate-400">† price not from the plan sheet (Katana average cost, the other location&apos;s, or the family median). * stock includes a manual adjustment. ‡ parts in designed, not-shipped frames taken out of Katana&apos;s count (never below 0); hover for the numbers.</div>
 
       <Warnings result={r} />
     </div>
@@ -665,16 +679,17 @@ function Review(p: {
 
 function Warnings({ result }: { result: CycleResult }) {
   const sections = (['Utah', 'Georgia'] as const).map(loc => ({ loc, L: result.locations[loc] }));
-  const any = sections.some(({ L }) => L.unmapped.length || L.negativeStock.length || L.noCover.length);
+  const any = sections.some(({ L }) => L.unmapped.length || L.negativeStock.length || L.noCover.length || L.designedOverStock?.length);
   if (!any) return null;
   return (
     <div className={`${card} p-4 space-y-3 text-xs`}>
       <div className="text-sm font-semibold text-slate-700"><HelpTip id="inv.supplyPo.warnings">Warnings</HelpTip></div>
-      <div className="grid gap-4 md:grid-cols-3">
+      <div className="grid gap-4 md:grid-cols-4">
         {([
           ['Unmapped parts (not in Katana)', 'A part SKU the rules produced that Katana doesn\'t have at this location. Usually naming drift; the demand is dropped.', (L: CycleResult['locations']['Utah']) => L.unmapped.map(u => `${u.sku}: ${qtyFmt(u.units)} units`)],
           ['Negative stock (after adjustments)', 'Usually a PO that arrived but wasn\'t received in Katana.', (L: CycleResult['locations']['Utah']) => L.negativeStock.map(n => `${n.sku}: ${qtyFmt(n.inStock)}`)],
           ['No cover', 'On the queue with zero stock, zero on order and zero safety stock. Not necessarily a buy, but worth a look.', (L: CycleResult['locations']['Utah']) => L.noCover.map(n => n.sku)],
+          ['Designed pieces use more than Katana has', 'Designed, not-shipped frames need more of these than Katana shows in stock, so stock is counted as 0. Often a receipt or count to fix in Katana.', (L: CycleResult['locations']['Utah']) => (L.designedOverStock ?? []).map(d => `${d.sku}: ${qtyFmt(d.designedUse)} used vs ${qtyFmt(d.stock)}`)],
         ] as const).map(([title, help, pick]) => (
           <div key={title}>
             <div className="font-semibold text-slate-700">{title}</div>
