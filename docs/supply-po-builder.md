@@ -36,11 +36,12 @@ The Katana API key is the existing server-side `KATANA_API_KEY`. It never reache
 
 ## The rules
 
-- **Parts.** Each queue row becomes parts through `parts()`, a port of `model.py`. Boutonnieres count as 6x8 Pressed Frames. A part SKU that Katana doesn't have at that location is dropped and listed as an *unmapped part*.
+- **Parts.** Each queue row becomes parts through `parts()`, a port of `model.py`. Ovals no longer add 2 × HNGHRD. Boutonnieres count as 6x8 Pressed Frames. A part SKU that Katana doesn't have at that location is dropped and listed as an *unmapped part*.
 - **Timeline.**
   - Weeks run from the Monday of the PO week through the horizon.
   - The queue is treated as complete through the last "full" week: on or after the first-full-week setting, with at least 90% of the plan's lines.
   - After that week, any planned lines above the queue's are added at the queue's average part mix.
+- **Hanging hardware (HNGHRD)** ships with every oval frame, so it's never demand and never goes on a PO. It's also left out of totals, run-low checks and warnings, even when Katana shows safety stock or negative stock for it, and the Draft route refuses it.
 - **Designed, not shipped.** Katana keeps counting a frame's parts in stock until the order ships, even though they're already built into the piece. So each designed, not-shipped line goes through `parts()`, and those parts come out of In stock (after manual adjustments). This is the same thing the What to order view does.
   - Stock never goes below zero this way. If designed pieces use more than Katana shows, it's listed under *Designed pieces use more than Katana has*.
   - A SKU that's already negative in Katana stays negative, so the *Negative stock* warning still catches POs that arrived but weren't received.

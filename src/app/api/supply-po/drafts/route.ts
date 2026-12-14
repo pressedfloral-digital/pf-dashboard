@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { auth, currentUser } from '@clerk/nextjs/server';
 import { supabase } from '@/lib/supabase';
 import { nextPurchaseOrderNumber, createDraftPurchaseOrder, type NewPurchaseOrder, type NewPurchaseOrderRow } from '@/lib/katana';
-import { GROUPS, overCap, addWeeksIso, BS, INLINE, type Location, type Supplier } from '@/lib/supplyPo';
+import { GROUPS, overCap, addWeeksIso, BS, INLINE, SUPPLIED_WITH_FRAME, type Location, type Supplier } from '@/lib/supplyPo';
 import { access, loadSettings, loadSupplyInventory, type SupplyInventory } from '@/lib/supplyPoData';
 
 export const maxDuration = 120;
@@ -45,6 +45,10 @@ export async function POST(req: NextRequest) {
     (l.location === 'Utah' || l.location === 'Georgia') && (l.orderFrom === BS || l.orderFrom === INLINE)
     && typeof l.sku === 'string' && Number.isInteger(Number(l.qty)) && Number(l.qty) > 0);
   if (!lines.length) return NextResponse.json({ error: 'No lines with a quantity' }, { status: 400 });
+  const bundled = lines.filter(l => SUPPLIED_WITH_FRAME.has(l.sku)).map(l => l.sku);
+  if (bundled.length) {
+    return NextResponse.json({ error: `${[...new Set(bundled)].join(', ')} ships with the frames and is never ordered on its own. Rebuild the cycle.` }, { status: 400 });
+  }
 
   const settings = await loadSettings();
   const total = lines.reduce((t, l) => t + Number(l.qty) * (Number(l.unit) || 0), 0);

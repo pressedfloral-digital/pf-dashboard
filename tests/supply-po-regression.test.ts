@@ -108,7 +108,7 @@ const pandasOrder = (runLows: (string | null)[]) => {
   return [...numpyArgsort(dated.map(i => Date.parse(runLows[i]!))).map(j => dated[j]), ...idx.filter(i => runLows[i] === null)];
 };
 
-const ORIGINAL: Partial<Settings> = { excludeBoutonnieres: true, fillFrom: 'cover4', overshootPct: null, firstFullWeek: '2027-01-04' };
+const ORIGINAL: Partial<Settings> = { legacyHangingHardware: true, excludeBoutonnieres: true, fillFrom: 'cover4', overshootPct: null, firstFullWeek: '2027-01-04' };
 
 test('Dec 3 cycle reproduces the hand-built POs', { skip }, () => {
   const plan = parsePlanWorkbook(readFileSync(join(DIR, 'plan.xlsx')), { fileName: 'plan.xlsx', uploadedBy: 'test' });

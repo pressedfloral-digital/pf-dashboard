@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  parts, route, family, priceAll, buildCycle, buildLocation, splitTarget, targetFor, cd, buildTimeline,
+  parts, route, family, SZ, priceAll, buildCycle, buildLocation, splitTarget, targetFor, cd, buildTimeline,
   SEED_TARGETS, DEFAULT_SETTINGS, BS, INLINE,
   type QueueRow, type InvItem, type LocationInput, type Settings,
 } from '../src/lib/supplyPo.ts';
@@ -47,17 +47,26 @@ test('no glass when Glass is empty, Not on order or Couldn\'t load', () => {
   }
 });
 
-test('oval: frame, ring, 2 hanging hardware; glass SKUs by type', () => {
+test('oval: frame, ring; glass SKUs by type', () => {
   assert.deepEqual(parts(row({ shape: 'Oval', color: 'Toasted Walnut', size: '8x10', glass: 'Art Glass', backing: 'Glass' })), [
-    ['FC-OVL-810-TW', 1], ['RING-810-TW', 1], ['HNGHRD', 2], ['OVL-810-ART-GLASS', 1], ['OVL-810-ART-GLASS', 1],
+    ['FC-OVL-810-TW', 1], ['RING-810-TW', 1], ['OVL-810-ART-GLASS', 1], ['OVL-810-ART-GLASS', 1],
   ]);
   assert.deepEqual(asMap(parts(row({ shape: 'Oval', color: 'Black', size: '8x10', glass: 'Regular Glass', backing: 'Glass' }))),
-    { 'FC-OVL-810-SB': 1, 'RING-810-SB': 1, HNGHRD: 2, 'OVL-810-REG-FRONT': 1, 'OVL-810-REG-BACK': 1 });
+    { 'FC-OVL-810-SB': 1, 'RING-810-SB': 1, 'OVL-810-REG-FRONT': 1, 'OVL-810-REG-BACK': 1 });
+});
+
+test('oval Pressed Frame produces no HNGHRD part (hanging hardware ships with the frame)', () => {
+  for (const size of Object.keys(SZ)) for (const color of ['Toasted Walnut', 'Antique Gold', 'Black', 'Mystery']) {
+    const p = parts(row({ product: 'Pressed Frame', shape: 'Oval', size, color, glass: 'Art Glass', backing: 'Linen' }));
+    assert.ok(!p.some(([sku]) => sku === 'HNGHRD'), `${size} ${color}`);
+  }
+  // Only the regression's legacy mode still counts it.
+  assert.ok(parts(row({ shape: 'Oval', color: 'Black', size: '8x10' }), { legacyHangingHardware: true }).some(([sku, n]) => sku === 'HNGHRD' && n === 2));
 });
 
 test('black linen: oval gets black foam, rectangle gets white foam', () => {
   assert.deepEqual(asMap(parts(row({ shape: 'Oval', color: 'Antique Gold', size: '11x14', backing: 'Black Linen' }))),
-    { 'FC-OVL-1114-AG': 1, 'RING-1114-AG': 1, HNGHRD: 2, '1114blacklinenovl': 1, '1114blackfoamoval': 1 });
+    { 'FC-OVL-1114-AG': 1, 'RING-1114-AG': 1, '1114blacklinenovl': 1, '1114blackfoamoval': 1 });
   assert.deepEqual(asMap(parts(row({ backing: 'Black Linen' }))),
     { 'FC-RCT-1620-WB': 1, 'STK-16-WB': 2, 'STK-20-WB': 2, '1620blacklinenrect': 1, '1620whitefoamrect': 1 });
 });
@@ -302,4 +311,34 @@ test('designed, not-shipped pieces come out of stock (never below 0) and raise t
   assert.equal(line(r, 'STK-20-WB').inStock, -2);                      // Katana negative stays visible
   assert.deepEqual(r.negativeStock, [{ sku: 'STK-20-WB', inStock: -2 }]);
   assert.equal(r.designedLines, 4);
+});
+
+test('HNGHRD is never ordered, flagged, priced into totals or warned about', () => {
+  const inv = [
+    item('FC-OVL-810-TW', { supplier: INLINE }), item('RING-810-TW', { supplier: INLINE }),
+    item('HNGHRD', { supplier: INLINE, safety: 500, inStock: -10, avgCost: 3.6 }),
+  ];
+  const ovals = weeks(40).map(w => row({ designWeek: w, shape: 'Oval', size: '8x10', color: 'Toasted Walnut' }));
+  const l = { ...loc({ inv, perWeek: 0, extraRows: ovals }), adjustments: [{ id: 'h', sku: 'HNGHRD', qty: -5, note: 'x', date: PO }] };
+  const r = buildLocation('Utah', l, prices(inv), new Map(), PO, 100000, { ...DEFAULT_SETTINGS, ...S });
+  assert.ok(!r.lines.some(x => x.sku === 'HNGHRD'));
+  assert.ok(!r.negativeStock.some(x => x.sku === 'HNGHRD'));
+  assert.ok(!r.noCover.some(x => x.sku === 'HNGHRD'));
+  assert.ok(!r.unmapped.some(x => x.sku === 'HNGHRD'));
+  assert.equal(r.total, r.lines.reduce((t, x) => t + x.qty * x.unit, 0));
+  assert.ok(r.lines.some(x => x.sku === 'FC-OVL-810-TW' && x.qty > 0));
+});
+
+test('freed HNGHRD spend is refilled: the location still lands on its target', () => {
+  const inv = [item('FC-OVL-810-TW', { supplier: INLINE, avgCost: 60 }), item('RING-810-TW', { supplier: BS, avgCost: 7 }), item('HNGHRD', { supplier: INLINE, avgCost: 3.6 })];
+  const ovals = weeks(40).flatMap(w => [0, 1, 2].map(() => row({ designWeek: w, shape: 'Oval', size: '8x10', color: 'Toasted Walnut' })));
+  const s = { ...DEFAULT_SETTINGS, ...S };
+  const target = 2200;
+  const before = buildLocation('Utah', loc({ inv, perWeek: 0, extraRows: ovals }), prices(inv), new Map(), PO, target, { ...s, legacyHangingHardware: true });
+  const after = buildLocation('Utah', loc({ inv, perWeek: 0, extraRows: ovals }), prices(inv), new Map(), PO, target, s);
+  assert.ok(before.lines.some(x => x.sku === 'HNGHRD' && x.qty > 0));
+  assert.ok(!after.lines.some(x => x.sku === 'HNGHRD'));
+  for (const x of [before, after]) assert.ok(x.total >= target && x.total <= target * 1.03, String(x.total));
+  const rings = (x: typeof after) => x.lines.find(y => y.sku === 'RING-810-TW')!.qty;
+  assert.ok(rings(after) > rings(before));   // the freed dollars buy more of what's left
 });
