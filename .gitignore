@@ -48,3 +48,6 @@ next-env.d.ts
 
 # clerk configuration (can include secrets)
 /.clerk/
+
+# Supply PO regression fixtures (real stock data)
+/tests/fixtures/supply-po-dec3/

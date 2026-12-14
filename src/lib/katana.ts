@@ -92,6 +92,8 @@ export interface KatanaStock {
   quantity_in_stock: string;
   quantity_expected: string;
   quantity_committed: string;
+  safety_stock_level?: string | null;
+  average_cost?:       string | null;
 }
 
 // Open purchase orders, for when on-order stock arrives. Row quantities are
@@ -194,6 +196,26 @@ export async function nextPurchaseOrderNumber(): Promise<number> {
   const { data } = await res.json() as { data: { order_no: string }[] };
   const max = Math.max(0, ...(data ?? []).map(p => Number(p.order_no.match(/^PO-(\d+)/i)?.[1] ?? 0)));
   return max + 1;
+}
+
+// Creates a Draft purchase order and confirms Katana kept it a Draft. The
+// Supply PO Builder only ever uses this: a Draft isn't open, isn't counted as
+// "expected" stock, and nothing goes to the supplier until someone opens and
+// sends it from Katana.
+export async function createDraftPurchaseOrder(po: NewPurchaseOrder): Promise<{ id: number; order_no: string; total: number; status: string }> {
+  const res = await fetch(`${KATANA_URL}/purchase_orders`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${apiKey()}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ entity_type: 'regular', currency: 'USD', ...po, status: 'DRAFT' }),
+    cache: 'no-store',
+  });
+  const text = await res.text();
+  if (!res.ok) throw new Error(`Katana couldn't create the draft purchase order (${res.status}): ${text.slice(0, 300)}`);
+  const created = JSON.parse(text) as { id: number; order_no: string; total: number; status: string };
+  if (created.status !== 'DRAFT') {
+    throw new Error(`Katana created ${created.order_no} with status ${created.status}, not DRAFT. Check it in Katana before doing anything else.`);
+  }
+  return created;
 }
 
 export async function createPurchaseOrder(po: NewPurchaseOrder): Promise<{ id: number; order_no: string; total: number }> {
