@@ -7,6 +7,7 @@ import DesignedStockView from './DesignedStockView';
 import type { OrderEdits, OrderPlan } from '@/lib/katanaPlan';
 import OrderPlanView from './OrderPlanView';
 import SupplierForecastView from './SupplierForecastView';
+import SupplyPoView from './SupplyPoView';
 import { HelpTip } from './HelpTip';
 
 interface InventoryWeek {
@@ -90,7 +91,7 @@ export default function InventoryPage() {
   const [refresh, setRefresh] = useState<{ location: string; state: 'failed' | 'done'; error?: string } | null>(null);
   const [selectedWeek, setSelectedWeek] = useState<string | null>(null);
   const [material, setMaterial] = useState<Material>('frame');
-  const [view, setView] = useState<'order' | 'supplier' | 'schedule' | 'designed'>('order');
+  const [view, setView] = useState<'order' | 'supplier' | 'schedule' | 'designed' | 'supplyPo'>('order');
   // Edits made on What to order this visit, so the supplier forecast (and
   // What to order when it remounts) shows them without a reload.
   const [liveEdits, setLiveEdits] = useState<{ location: string; edits: OrderEdits } | null>(null);
@@ -148,7 +149,7 @@ export default function InventoryPage() {
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center gap-3">
-        <div className="flex rounded-lg border border-slate-200 overflow-hidden">
+        {view !== 'supplyPo' && <div className="flex rounded-lg border border-slate-200 overflow-hidden">
           {(['Utah', 'Georgia'] as const).map(loc => (
             <button
               key={loc}
@@ -158,9 +159,9 @@ export default function InventoryPage() {
               {loc}
             </button>
           ))}
-        </div>
+        </div>}
         <div className="flex rounded-lg border border-slate-200 overflow-hidden">
-          {([['order', 'What to order'], ['schedule', 'Frames, backing & glass'], ['supplier', 'Supplier forecast'], ['designed', 'Already designed']] as const).map(([id, name]) => (
+          {([['order', 'What to order'], ['schedule', 'Frames, backing & glass'], ['supplier', 'Supplier forecast'], ['designed', 'Already designed'], ['supplyPo', 'Supply PO']] as const).map(([id, name]) => (
             <button
               key={id}
               onClick={() => setView(id)}
@@ -180,6 +181,9 @@ export default function InventoryPage() {
         )}
       </div>
 
+      {view === 'supplyPo' && <SupplyPoView />}
+
+      {view !== 'supplyPo' && <>
       {loading && refreshState?.state !== 'failed' && (
         <div className="py-12 text-center text-sm text-slate-500">Loading orders from the production app and stock from Katana… this can take a few minutes.</div>
       )}
@@ -206,6 +210,8 @@ export default function InventoryPage() {
           </div>
         )
       )}
+
+      </>}
 
       {(view === 'order' || view === 'supplier') && data && !data.error && (
         !data.orderPlan

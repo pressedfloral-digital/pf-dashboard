@@ -161,6 +161,66 @@ export const DASHBOARD_HELP = {
     what:   'Frames, backing and glass already built into pieces that are designed but not shipped. Katana still counts them as in stock, so What to order subtracts them.',
     source: 'PF API orders in No Response, Approved, Disapproved, Glued, Ready to Seal, Ready to Package and Ready to Fulfill, their Shopify add-ons, and Katana recipes.',
   },
+  'inv.view.supplyPo': {
+    what:   'Builds the every-two-weeks Border and Square and InLine Ovals POs for both locations, sized to the plan\'s spending target, and creates them in Katana as Drafts.',
+    source: 'Live Katana stock, the saved Design schedule (same rows as Download CSV), the uploaded Supply PO Plan workbook, and manual adjustments.',
+  },
+  'inv.supplyPo.title': {
+    what:   'Need per SKU = demand through PO date + planning lead time + cover, plus safety stock, minus in stock and expected. Cover grows a week at a time until the location reaches its target, then the last week is added line by line, soonest run-low first.',
+    source: 'Ported from the Nov/Dec 2026 Python scripts. See docs/supply-po-builder.md.',
+  },
+  'inv.supplyPo.poDate': {
+    what:   'The day the POs go out. Picks the spending target and sets when stock is expected to arrive.',
+    source: 'Defaults to today.',
+  },
+  'inv.supplyPo.target': {
+    what:   'Total for this cycle across both locations and both suppliers. Leave blank to use the plan; type an amount to override it.',
+    source: '"Their curve at ~half" targets (Spending targets & settings below). A date with no PO uses the nearest earlier one.',
+  },
+  'inv.supplyPo.split': {
+    what:   'How the cycle target is split. Auto: by bouquets received over the last 8 weeks, with each location getting at least the minimum taken from the other.',
+    source: 'Queue rows whose intake date source is Bouquet received, in the window shown.',
+  },
+  'inv.supplyPo.queue': {
+    what:   'Every scheduled order line by design week, turned into parts (frames, sticks, glass, linen, foam…).',
+    source: 'The Inventory tab\'s last saved Design schedule for each location.',
+  },
+  'inv.supplyPo.plan': {
+    what:   'Weekly planned lines (to top up demand past the last full queue week) and the price list (median unit cost per SKU).',
+    source: 'The "Supply PO Plan – UT + GA 12-month options" workbook: Design Forecast and Recommended PO Lines tabs.',
+  },
+  'inv.supplyPo.katana': {
+    what:   'In stock, Expected (open POs), Safety stock and Average cost for every Border and Square / InLine Ovals SKU. Committed is never used.',
+    source: 'Katana API, read when you build.',
+  },
+  'inv.supplyPo.adjustments': {
+    what:   'Corrections Katana doesn\'t know about yet (event losses, count fixes). Added to In stock before quantities and run-low dates are computed.',
+    source: 'Saved per location until cleared.',
+  },
+  'inv.supplyPo.toDate': {
+    what:   'What has been ordered on cycle POs before this PO date, against the plan\'s cumulative target, so drift is visible.',
+    source: 'PO history: Drafts created here plus POs logged by hand. Off-cycle POs are shown separately.',
+  },
+  'inv.supplyPo.export': {
+    what:   'Summary, Rush + needed soon, and one tab per PO, with live formulas for line totals and subtotals.',
+    source: 'The quantities on screen, including your edits.',
+  },
+  'inv.supplyPo.rush': {
+    what:   'Rush: runs below safety stock before the order would arrive. Needed soon: within the next few weeks after arrival.',
+    source: 'Arrival = PO date + actual lead time (B&S ~4 weeks, InLine ~6).',
+  },
+  'inv.supplyPo.warnings': {
+    what:   'Parts the rules produced that Katana doesn\'t have, stock below zero, and queue items with no stock, order or safety stock.',
+    source: 'This build.',
+  },
+  'inv.supplyPo.history': {
+    what:   'Every cycle whose Drafts were created here, plus cycles and off-cycle POs logged by hand.',
+    source: 'Supabase supply_po_runs.',
+  },
+  'inv.supplyPo.settings': {
+    what:   'The plan\'s spending curve and the builder\'s rules. Admins only.',
+    source: 'Saved in schedule_settings.',
+  },
   'inv.csv': {
     what:   'Downloads the order-by-order list below as a spreadsheet.',
     source: 'The same data shown on this view.',
