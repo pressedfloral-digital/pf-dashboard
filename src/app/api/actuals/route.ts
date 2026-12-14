@@ -5,6 +5,7 @@ import { getAccess, forbidden } from '@/lib/routeAccess';
 import { canEditLocation } from '@/lib/permissions';
 import { isNonProductionStaff } from '@/lib/nonProductionStaff';
 import { fetchAllRows } from '@/lib/fetchAllRows';
+import { editWindowDaysFor, isWithinEditWindow } from '@/lib/historicalsEditWindow';
 
 // ── GET /api/actuals?location=Utah&type=preservation&weeks=26 ─────────────────
 // Returns preservation_week_actuals + team_member_week_actuals for a location
@@ -80,12 +81,10 @@ export async function POST(req: NextRequest) {
     return forbidden(`You can't edit ${location ?? 'this location'}'s historicals`);
   }
 
-  // Enforce edit window — Resin gets a longer window since its queue-based
-  // turnaround means actuals often get entered further after the fact.
-  const weekDate = new Date(weekOf + 'T12:00:00');
-  const daysDiff = (Date.now() - weekDate.getTime()) / (1000 * 60 * 60 * 24);
-  const editWindowDays = department === 'Resin' ? 62 : 31;
-  if (daysDiff > editWindowDays) {
+  // Same 31-day window as order adjustments, so a week's hours and orders
+  // lock together; Resin keeps 62 days (historicalsEditWindow.ts).
+  const editWindowDays = editWindowDaysFor(department);
+  if (!isWithinEditWindow(weekOf, Date.now(), editWindowDays)) {
     return NextResponse.json({ error: `Cannot edit actuals older than ${editWindowDays} days` }, { status: 403 });
   }
 

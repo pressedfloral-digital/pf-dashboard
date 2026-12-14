@@ -9,7 +9,8 @@ import { MemberTierBadges } from './MemberTierBadge';
 import { SyncedOrdersPopover } from './SyncedOrdersPopover';
 import { PtoCpoInfo } from './PtoCpoInfo';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
-import { ADJUSTMENT_EDIT_WINDOW_DAYS, netAdjustment, type OrderAdjustment } from '@/lib/orderAdjustments';
+import { isWithinEditWindow } from '@/lib/historicalsEditWindow';
+import { netAdjustment, type OrderAdjustment } from '@/lib/orderAdjustments';
 import { HelpTip } from './HelpTip';
 
 interface TeamMember {
@@ -87,14 +88,14 @@ export function HistoricalsSection({ department, location, members, ordersLabel,
   const isAdmin = user?.profile.role === 'admin';
   // Admins, and managers/GMs of this location, can add or remove order
   // numbers from a synced count (enforced again in /api/order-adjustments).
-  // Non-admins are held to the same 31-day window as other Historicals edits.
+  // Non-admins are held to the same window as other Historicals edits.
   const canAdjustLocation = isAdmin || (
     (user?.profile.role === 'manager' || user?.profile.role === 'general_manager') &&
     user?.profile.location === location
   );
   const [loadedAt] = useState(() => Date.now());
   const canAdjustWeek = (weekOf: string) =>
-    canAdjustLocation && (isAdmin || (loadedAt - new Date(weekOf + 'T12:00:00').getTime()) / 86_400_000 <= ADJUSTMENT_EDIT_WINDOW_DAYS);
+    canAdjustLocation && (isAdmin || isWithinEditWindow(weekOf, loadedAt));
   const [adjustments, setAdjustments] = useState<OrderAdjustment[]>([]);
   const loadAdjustments = () => {
     if (department === 'resin') return;
