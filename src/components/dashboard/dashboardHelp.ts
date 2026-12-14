@@ -364,6 +364,7 @@ export const DASHBOARD_HELP = {
   'sched.bouquetsEst':       { what: 'Bouquets forecast to arrive that week.', source: 'Growth & Distribution forecast (last year × growth, split by location).' },
   'sched.disapproval':       { what: 'Disapprovals ÷ approvals. Green ≤15%.', source: 'PF API order status history.' },
   'sched.adjustOrder':       { what: 'Manually add or remove an order from someone\'s synced production.', source: 'Saved as an adjustment in Supabase.' },
+  'sched.tab.messups':       { what: 'Resin orders that had to be redone, logged by hand under each team member: order #, the resin components used up, and whether it was a mistake or a mess-up.', source: 'Entries saved in Supabase; order names from Shopify; component list from Katana (Component - Resin).' },
   'resin.tab.schedule':      { what: 'Hours each Resin team member is scheduled, a full year ahead.', source: 'Resin schedule saved in Supabase.' },
   'bloom.tab.orders':        { what: 'Open bloom stock orders to sort and work. The badge counts new orders not sorted yet.', source: 'Live Shopify orders for these products.' },
   'resin.title':             { what: 'Resin team schedule, actuals and queue.', source: 'Resin orders synced from Shopify into Supabase; schedules saved in Supabase.' },

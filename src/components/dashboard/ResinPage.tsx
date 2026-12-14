@@ -10,6 +10,7 @@ import { resolveDayHours, resolveWeekHours, isDayOff, applyTimeOff, hoursOffOn, 
 import { HistoricalsSection } from './HistoricalsSection';
 import { EmployeeAutocomplete, type RipplingEmployee } from './EmployeeAutocomplete';
 import { EmploymentDatesEditor } from './EmploymentDatesEditor';
+import { ResinMessUpsSection } from './ResinMessUpsSection';
 import { type TimeOffPatch } from './TimeOffCalendar';
 import { AddTimeOffButton } from './AddTimeOff';
 import { AddUnavailabilityButton, AvailabilityChips, ScheduledTimeBox, useShowAvailability, dayAvailability, type UnavailabilityEntry } from './Unavailability';
@@ -197,7 +198,7 @@ interface ResinPageProps {
 }
 
 export default function ResinPage({ resinQueue, canEdit = true, canViewCPO = true, canSeeManagerCPO = () => false, userRole = 'admin', unavailability: unavailabilityProp, onUnavailabilityChange }: ResinPageProps) {
-  const [activeTab, setActiveTab] = useState<'thisweek' | 'schedule' | 'queue' | 'historicals'>('thisweek');
+  const [activeTab, setActiveTab] = useState<'thisweek' | 'schedule' | 'queue' | 'historicals' | 'messups'>('thisweek');
   const [thisWeekOffset, setThisWeekOffset] = useState(0);
   const resinSel = useCellSelection(thisWeekOffset);
   const [weekOffset, setWeekOffset] = useState(0);
@@ -636,6 +637,7 @@ export default function ResinPage({ resinQueue, canEdit = true, canViewCPO = tru
     { id: 'schedule'    as const, label: 'Weekly Schedule' },
     { id: 'queue'       as const, label: 'Queue & Turnaround' },
     { id: 'historicals' as const, label: 'Historicals' },
+    { id: 'messups'     as const, label: 'Mess-ups' },
   ];
 
   if (loading) {
@@ -1353,6 +1355,11 @@ export default function ResinPage({ resinQueue, canEdit = true, canViewCPO = tru
           onRatioUpdate={(id, ratio) => updateRosterField(id, 'ratio', ratio)}
           canSeeManagerCPO={canSeeManagerCPO}
         />
+      )}
+
+      {/* ── MESS-UPS TAB ──────────────────────────────────────────────────────── */}
+      {activeTab === 'messups' && (
+        <ResinMessUpsSection members={roster.map(m => ({ id: m.id, name: m.name }))} />
       )}
     </div>
   );
