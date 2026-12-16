@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
-import { designerKey, errorMessage, loadOwnFrames, requireGrader } from '@/lib/designQuality';
+import { canSendScoresTo, designerKey, errorMessage, loadOwnFrames, requireGrader } from '@/lib/designQuality';
 import { buildScoreMessage } from '@/lib/designQualitySlack';
 import { listSlackUsers, sendSlackDm, slackConnected, SlackError } from '@/lib/slack';
 
@@ -8,8 +8,9 @@ export const maxDuration = 60;
 
 // A claim this old with no result means the send was cut off partway.
 const STALE_MS = 2 * 60_000;
+const OTHER_LOCATION = 'Managers can only send scores to designers at their own location';
 
-interface Designer { id: number; week_of: string; designer_name: string; excluded: boolean }
+interface Designer { id: number; week_of: string; designer_name: string; location: string | null; excluded: boolean }
 interface Account { designer_name: string; slack_user_id: string; slack_name: string }
 interface Send { designer_id: number; status: 'sending' | 'sent' | 'unknown'; attempted_at: string; sent_at: string | null; sent_by_name: string | null }
 
@@ -25,6 +26,7 @@ const sendState = (s: Send) =>
 
 // GET /api/design-quality/slack?week=YYYY-MM-DD
 // Who can be sent their week, who has been, and which Slack account is theirs.
+// Managers get only the designers at their own location.
 export async function GET(req: NextRequest) {
   const grader = await requireGrader();
   if (grader instanceof NextResponse) return grader;
@@ -35,12 +37,12 @@ export async function GET(req: NextRequest) {
     const [users, accounts, designersRes, piecesRes] = await Promise.all([
       listSlackUsers(),
       loadAccounts(),
-      supabase.from('design_quality_designers').select('id, week_of, designer_name, excluded').eq('week_of', week).eq('excluded', false),
+      supabase.from('design_quality_designers').select('id, week_of, designer_name, location, excluded').eq('week_of', week).eq('excluded', false),
       supabase.from('design_quality_pieces').select('designer_id, completed_at, updated_at').eq('week_of', week),
     ]);
     if (designersRes.error) throw designersRes.error;
     if (piecesRes.error) throw piecesRes.error;
-    const designers = designersRes.data as Designer[];
+    const designers = (designersRes.data as Designer[]).filter(d => canSendScoresTo(grader, d.location));
     const { data: sends, error } = await supabase.from('design_quality_slack_sends').select('*').in('designer_id', designers.map(d => d.id));
     if (error) throw error;
 
@@ -48,6 +50,7 @@ export async function GET(req: NextRequest) {
     const taken = new Set([...accounts.values()].map(a => a.slack_user_id));
     return NextResponse.json({
       connected: true,
+      onlyLocation: grader.role === 'manager' ? grader.location : null,
       users,
       designers: designers.map(d => {
         const pieces = piecesRes.data.filter(p => p.designer_id === d.id);
@@ -86,9 +89,10 @@ export async function PUT(req: NextRequest) {
   const { designerId, slackUserId } = (await req.json().catch(() => ({}))) as { designerId?: number; slackUserId?: string | null };
   if (!Number.isInteger(designerId)) return NextResponse.json({ error: 'designerId is required' }, { status: 400 });
   try {
-    const { data: designer, error } = await supabase.from('design_quality_designers').select('designer_name').eq('id', designerId!).maybeSingle();
+    const { data: designer, error } = await supabase.from('design_quality_designers').select('designer_name, location').eq('id', designerId!).maybeSingle();
     if (error) throw error;
     if (!designer) return NextResponse.json({ error: 'Not found' }, { status: 404 });
+    if (!canSendScoresTo(grader, designer.location)) return NextResponse.json({ error: OTHER_LOCATION }, { status: 403 });
     const key = designerKey(designer.designer_name);
     if (!slackUserId) {
       const { error: delErr } = await supabase.from('designer_slack_accounts').delete().eq('designer_key', key);
@@ -125,7 +129,7 @@ export async function POST(req: NextRequest) {
 
   try {
     const [designerRes, piecesRes, accounts, prevRes] = await Promise.all([
-      supabase.from('design_quality_designers').select('id, week_of, designer_name, excluded').eq('id', designerId!).maybeSingle(),
+      supabase.from('design_quality_designers').select('id, week_of, designer_name, location, excluded').eq('id', designerId!).maybeSingle(),
       supabase.from('design_quality_pieces').select('completed_at').eq('designer_id', designerId!),
       loadAccounts(),
       supabase.from('design_quality_slack_sends').select('*').eq('designer_id', designerId!).maybeSingle(),
@@ -133,6 +137,7 @@ export async function POST(req: NextRequest) {
     for (const r of [designerRes, piecesRes, prevRes]) if (r.error) throw r.error;
     const designer = designerRes.data as Designer | null;
     if (!designer) return NextResponse.json({ error: 'Not found' }, { status: 404 });
+    if (!canSendScoresTo(grader, designer.location)) return NextResponse.json({ error: OTHER_LOCATION }, { status: 403 });
     if (designer.excluded) return refuse('They’re skipped this week');
     if (!piecesRes.data!.length || piecesRes.data!.some(p => !p.completed_at)) return refuse('Not every frame is graded yet');
     const account = accounts.get(designerKey(designer.designer_name));

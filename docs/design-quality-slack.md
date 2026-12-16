@@ -14,5 +14,8 @@ up once.
    Set `NEXT_PUBLIC_APP_URL` to the dashboard's address if it isn't already, so
    the link in the message opens the right site. Then redeploy.
 
+Managers can only send to designers at their own location (set in Team Access).
+General managers and admins can send to anyone.
+
 The first time, a manager picks each designer's Slack account in the send
 window. It's remembered after that.
