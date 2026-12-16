@@ -15,7 +15,7 @@ interface Row {
   suggestedUserId: string | null;
   send: { status: 'sending' | 'sent' | 'unknown'; at: string; by: string | null; changed: boolean } | null;
 }
-interface State { connected: boolean; users: { id: string; name: string }[]; designers: Row[] }
+interface State { connected: boolean; onlyLocation?: string | null; users: { id: string; name: string }[]; designers: Row[] }
 
 const URL = '/api/design-quality/slack';
 const complete = (r: Row) => r.total > 0 && r.graded === r.total;
@@ -93,6 +93,7 @@ export default function SendToDesigners({ weekOf, weekLabel, onClose }: { weekOf
         <h3 id="send-title" className="text-base font-semibold text-slate-900">Send to designers</h3>
         <p className="mt-0.5 text-sm text-slate-500">
           {weekLabel}. Each person gets a private Slack message with their score and the notes on every frame.
+          {state?.onlyLocation && ` You can send to ${state.onlyLocation} designers.`}
         </p>
       </div>
 
@@ -108,7 +109,7 @@ export default function SendToDesigners({ weekOf, weekLabel, onClose }: { weekOf
             Slack isn&apos;t connected to the dashboard yet. An admin needs to add the Slack app&apos;s token first.
           </p>
         )}
-        {state?.connected && !state.designers.length && <p className="py-10 text-center text-sm text-slate-500">No designers this week.</p>}
+        {state?.connected && !state.designers.length && <p className="py-10 text-center text-sm text-slate-500">{state.onlyLocation ? `No ${state.onlyLocation} designers this week.` : 'No designers this week.'}</p>}
         {state?.connected && (
           <ul className="divide-y divide-slate-100">
             {state.designers.map(r => (

@@ -19,6 +19,16 @@ export interface Grader {
   userId: string;
   name: string;
   role: string;
+  location: string | null;
+}
+
+/**
+ * Whether this grader may send scores to a designer at `location`. Managers
+ * only message their own location; general managers and admins, anyone. A
+ * designer with no location on record is left to GMs and admins.
+ */
+export function canSendScoresTo(grader: Pick<Grader, 'role' | 'location'>, location: string | null): boolean {
+  return grader.role !== 'manager' || (!!location && grader.location === location);
 }
 
 export async function requireGrader(): Promise<Grader | NextResponse> {
@@ -26,14 +36,14 @@ export async function requireGrader(): Promise<Grader | NextResponse> {
   if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   const { data, error } = await supabase
     .from('user_profiles')
-    .select('role, full_name, email')
+    .select('role, full_name, email, location')
     .eq('clerk_user_id', userId)
     .maybeSingle();
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   if (!data || !GRADER_ROLES.has(data.role)) {
     return NextResponse.json({ error: 'Design Quality is limited to managers and admins' }, { status: 403 });
   }
-  return { userId, name: data.full_name || data.email || 'Unknown', role: data.role };
+  return { userId, name: data.full_name || data.email || 'Unknown', role: data.role, location: data.location ?? null };
 }
 
 /**

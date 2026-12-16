@@ -28,8 +28,8 @@ beforeEach(() => {
     completed_at: done ? '2026-12-14T00:00:00Z' : null, updated_at: '2026-12-14T00:00:00Z',
   });
   db = {
-    user_profiles: [{ clerk_user_id: 'manager', role: 'manager', full_name: 'Mae' }, { clerk_user_id: 'designer', role: 'user', full_name: 'Ann' }],
-    design_quality_designers: [1, 2, 3, 4].map(id => ({ id, week_of: '2026-12-07', designer_name: ['Ann A', 'Bea B', 'Cat C', 'Dee D'][id - 1], excluded: id === 4 })),
+    user_profiles: [{ clerk_user_id: 'manager', role: 'manager', full_name: 'Mae', location: 'Utah' }, { clerk_user_id: 'georgia', role: 'manager', full_name: 'Gia', location: 'Georgia' }, { clerk_user_id: 'nowhere', role: 'manager', full_name: 'Noa', location: null }, { clerk_user_id: 'gm', role: 'general_manager', full_name: 'Gil', location: 'Georgia' }, { clerk_user_id: 'admin', role: 'admin', full_name: 'Ada', location: null }, { clerk_user_id: 'designer', role: 'user', full_name: 'Ann' }],
+    design_quality_designers: [1, 2, 3, 4].map(id => ({ id, week_of: '2026-12-07', designer_name: ['Ann A', 'Bea B', 'Cat C', 'Dee D'][id - 1], location: 'Utah', excluded: id === 4 })),
     design_quality_pieces: [piece(10, 1), piece(20, 2), piece(21, 2, false), piece(30, 3), piece(40, 4)],
     designer_slack_accounts: [1, 2, 4].map(i => ({ designer_key: ['', 'ann a', 'bea b', '', 'dee d'][i], designer_name: ['', 'Ann A', 'Bea B', '', 'Dee D'][i], slack_user_id: `U${i}`, slack_name: `S${i}` })),
     design_quality_slack_sends: [],
@@ -120,6 +120,32 @@ test('managers only; designers cannot send, match or look', async () => {
   assert.equal((await send(1)).status, 403);
   assert.equal((await route.GET(req('GET'))).status, 403);
   assert.equal((await route.PUT(req('PUT', { designerId: 3, slackUserId: 'U3' }))).status, 403);
+});
+
+test('managers reach only their own location; GMs and admins reach everyone', async () => {
+  const names = async () => (await (await route.GET(req('GET'))).json()).designers.map(d => d.name);
+  db.design_quality_designers[2].location = 'Georgia';
+  db.design_quality_designers[1].location = null;
+  assert.deepEqual(await names(), ['Ann A']);
+
+  globalThis.testUserId = 'georgia';
+  assert.deepEqual(await names(), ['Cat C']);
+  assert.equal((await send(1)).status, 403);
+  assert.equal((await send(1, { again: true })).status, 403);
+  for (const slackUserId of ['U3', null]) assert.equal((await route.PUT(req('PUT', { designerId: 1, slackUserId }))).status, 403);
+  assert.equal((await route.PUT(req('PUT', { designerId: 3, slackUserId: 'U3' }))).status, 200);
+  assert.equal((await send(3)).status, 200);
+
+  globalThis.testUserId = 'nowhere'; // a missing location never matches a missing location
+  assert.deepEqual(await names(), []);
+  assert.equal((await send(1)).status, 403);
+  assert.deepEqual(slack.posts.map(p => p.channel), ['D-U3']);
+
+  for (const user of ['gm', 'admin']) {
+    globalThis.testUserId = user;
+    assert.deepEqual(await names(), ['Ann A', 'Bea B', 'Cat C']);
+  }
+  assert.equal((await send(1)).status, 200);
 });
 
 test('matching: suggests a same-name account, and one account can’t be two designers', async () => {
