@@ -69,9 +69,59 @@ export interface StatusItem {
   location:  string;   // '' when the API has none
   orderDate: string;   // YYYY-MM-DD
   eventDate: string;   // YYYY-MM-DD
-  since:     string | null; // ISO timestamp the status is counted from
-  /** True when `since` is the order date because the API had no update date. */
-  sinceIsOrderDate: boolean;
+  since:     string | null; // ISO timestamp it entered the status; null if unknown
+  /** True when it entered the status some time before `since`, so days are a minimum. */
+  sinceIsAtLeast: boolean;
+}
+
+// ── Status log ───────────────────────────────────────────────────────────────
+// The PF API's status changes, copied into Supabase by src/lib/statusChanges.ts.
+
+/** The copy starts here. Anything that hasn't moved since is older than this. */
+export const STATUS_LOG_START = '2026-01-01T00:00:00.000Z';
+
+export interface LatestChange { status: string; entered_at: string }
+
+export interface StatusLog {
+  syncedThrough: string | null; // null before the first run
+  caughtUp:      boolean;       // false while the first copy is still running
+  latest:        Record<string, LatestChange>; // by orderProductUuid
+}
+
+/**
+ * When a project entered the status it's in now. The order's own update date
+ * is no substitute when the log can't say: it rarely moves with the status,
+ * so it's usually close to the order date.
+ */
+export function enteredStatus(
+  item: { orderProductUuid?: string; status: string; orderedAt?: string | null },
+  log: StatusLog,
+): Pick<StatusItem, 'since' | 'sinceIsAtLeast'> {
+  const last = item.orderProductUuid ? log.latest[item.orderProductUuid] : undefined;
+  if (last?.status === item.status) return { since: last.entered_at, sinceIsAtLeast: false };
+  if (item.orderProductUuid && log.caughtUp) {
+    // Moved after the copy last ran, minutes ago.
+    if (last) return { since: log.syncedThrough, sinceIsAtLeast: false };
+    // Hasn't moved since the log began.
+    if (item.orderedAt && item.orderedAt < STATUS_LOG_START) return { since: STATUS_LOG_START, sinceIsAtLeast: true };
+  }
+  return { since: null, sinceIsAtLeast: false };
+}
+
+/** Median days in a status, over projects that recently left it. */
+export interface UsualTime {
+  status:     string;
+  location:   string | null; // null = both locations together
+  medianDays: number;
+  stays:      number;
+}
+
+// Too few finished stays to call anything usual.
+const MIN_USUAL_STAYS = 10;
+
+export function usualDays(usual: UsualTime[], status: string, location: string | null): number | null {
+  const row = usual.find(u => u.status === status && u.location === location);
+  return row && row.stays >= MIN_USUAL_STAYS ? row.medianDays : null;
 }
 
 const DAY_MS = 86_400_000;
@@ -89,6 +139,10 @@ export interface StatusSummary {
   count:   number;
   avgDays: number | null; // over items with a known `since`
   maxDays: number | null;
+  /** True when some waits are minimums, so the average is too. */
+  atLeast: boolean;
+  /** Projects left out of the average because their start is unknown. */
+  unknown: number;
 }
 
 export function inScope(item: StatusItem, scope: OwnershipScope): boolean {
@@ -107,6 +161,8 @@ export function summarize(items: StatusItem[], statuses: string[], now: number):
       count:   here.length,
       avgDays: days.length ? days.reduce((a, b) => a + b, 0) / days.length : null,
       maxDays: days.length ? Math.max(...days) : null,
+      atLeast: here.some(i => i.sinceIsAtLeast),
+      unknown: here.length - days.length,
     };
   });
 }

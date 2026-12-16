@@ -1,8 +1,8 @@
 'use client';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  DEPARTMENTS, DEPT_STATUSES, STATUS_LABELS, daysSince, inScope, summarize,
-  type Department, type OwnershipScope, type StatusItem,
+  DEPARTMENTS, DEPT_STATUSES, STATUS_LABELS, STATUS_LOG_START, daysSince, inScope, summarize, usualDays,
+  type Department, type OwnershipScope, type StatusItem, type UsualTime,
 } from '@/lib/statusOwnership';
 
 // Status ownership (in-progress view, visible only to users on
@@ -13,7 +13,12 @@ import {
 // Click a status to list its projects, longest-waiting first.
 
 interface ManagerOption extends OwnershipScope { id: string; name: string; role: string }
-interface Payload { items: StatusItem[]; managers: ManagerOption[]; failedMonths: string[]; testOrdersHidden: number; generatedAt: string }
+interface Payload {
+  items: StatusItem[]; managers: ManagerOption[]; failedMonths: string[]; testOrdersHidden: number; generatedAt: string;
+  usual: UsualTime[];
+  statusLog: { syncedThrough: string | null; caughtUp: boolean };
+  statusLogError: string | null;
+}
 
 const LOCATIONS = ['Utah', 'Georgia'] as const;
 const EVERYONE = '__all__';
@@ -30,11 +35,16 @@ function fmtMonth(ym: string): string {
   return new Date(y, m - 1, 1).toLocaleString('en-US', { month: 'short', year: 'numeric' });
 }
 
-function fmtAvg(d: number | null): string {
-  return d === null ? '—' : `${d.toFixed(1)} d`;
+/** `atLeast` marks a minimum: '351+ d'. */
+function fmtAvg(d: number | null, atLeast = false): string {
+  return d === null ? '—' : `${d.toFixed(1)}${atLeast ? '+' : ''} d`;
 }
-function fmtWhole(d: number | null): string {
-  return d === null ? '—' : `${Math.floor(d)} d`;
+function fmtWhole(d: number | null, atLeast = false): string {
+  return d === null ? '—' : `${Math.floor(d)}${atLeast ? '+' : ''} d`;
+}
+/** Local calendar day of a timestamp, YYYY-MM-DD. */
+function fmtDay(iso: string): string {
+  return new Date(iso).toLocaleDateString('en-CA');
 }
 
 export default function PreviewPage() {
@@ -141,9 +151,19 @@ export default function PreviewPage() {
       {data && (
         <>
           <p className="text-xs text-slate-500">
-            Average days counts how long the projects in each status <em>right now</em> have been there, from the
-            last time each project was updated (or its order date if it was never updated). An edit that doesn&apos;t
-            change the status can reset that date. As of {new Date(data.generatedAt).toLocaleString()}.
+            Average days counts how long the projects in each status <em>right now</em> have been there, from the date
+            each one moved into it. Usual is the median for projects that left the status in the last 90 days. A +
+            means at least that long: some projects haven&apos;t moved since before 2026, when this log starts.
+            As of {new Date(data.generatedAt).toLocaleString()}.
+            {data.statusLogError ? (
+              <span className="text-red-600"> Status dates didn&apos;t load, so days in status are blank: {data.statusLogError}</span>
+            ) : !data.statusLog.caughtUp && (
+              <span className="text-amber-700">
+                {' '}Status dates are still being copied
+                {data.statusLog.syncedThrough ? ` (done through ${fmtDay(data.statusLog.syncedThrough)})` : ''}, so days
+                in status are incomplete for now.
+              </span>
+            )}
             {data.failedMonths.length > 0 && (
               <span className="text-red-600">
                 {' '}Orders from {data.failedMonths.map(fmtMonth).join(', ')} didn&apos;t load, so projects from
@@ -169,19 +189,24 @@ export default function PreviewPage() {
                   {dept} · {summaries.reduce((a, s) => a + s.count, 0)} projects
                 </h3>
                 <div className="grid gap-3 grid-cols-2 md:grid-cols-3 lg:grid-cols-5">
-                  {summaries.map(s => (
+                  {summaries.map(s => {
+                    const usual = usualDays(data.usual, s.status, scope.location);
+                    return (
                     <button
                       key={s.status}
                       onClick={() => setOpen(open === s.status ? null : s.status)}
                       aria-expanded={open === s.status}
-                      className={`text-left rounded-lg border border-slate-200 bg-white p-3 hover:shadow-sm transition ${open === s.status ? `ring-2 ${style.ring}` : ''}`}
+                      className={`flex flex-col items-start text-left rounded-lg border border-slate-200 bg-white p-3 hover:shadow-sm transition ${open === s.status ? `ring-2 ${style.ring}` : ''}`}
                     >
                       <div className="text-xs font-medium text-slate-500">{STATUS_LABELS[s.status] ?? s.status}</div>
                       <div className="text-2xl font-semibold text-slate-800 tabular-nums">{s.count}</div>
-                      <div className="text-xs text-slate-600 tabular-nums">avg {fmtAvg(s.avgDays)} in status</div>
-                      <div className="text-xs text-slate-400 tabular-nums">longest {fmtWhole(s.maxDays)}</div>
+                      <div className="text-xs text-slate-600 tabular-nums">avg {fmtAvg(s.avgDays, s.atLeast)} in status</div>
+                      {usual !== null && <div className="text-xs text-slate-500 tabular-nums">usually {fmtAvg(usual)}</div>}
+                      <div className="text-xs text-slate-400 tabular-nums">longest {fmtWhole(s.maxDays, s.atLeast)}</div>
+                      {s.unknown > 0 && s.avgDays !== null && <div className="text-xs text-slate-400 tabular-nums">{s.unknown} with no date</div>}
                     </button>
-                  ))}
+                    );
+                  })}
                 </div>
                 {openHere && (
                   <StatusDrillDown
@@ -281,12 +306,9 @@ function StatusDrillDown({ status, items, now, showLocation }: { status: string;
                   {showLocation && <td className="px-3 py-1.5 text-slate-500">{r.location || '—'}</td>}
                   <td className="px-3 py-1.5 text-slate-500 tabular-nums">{r.eventDate || '—'}</td>
                   <td className="px-3 py-1.5 text-slate-500 tabular-nums whitespace-nowrap">
-                    {r.since ? r.since.split('T')[0] : '—'}
-                    {r.sinceIsOrderDate && r.since && (
-                      <span className="ml-1 text-[10px] text-slate-400" title="Never updated, so this is the order date">(order date)</span>
-                    )}
+                    {!r.since ? '—' : r.sinceIsAtLeast ? `before ${STATUS_LOG_START.slice(0, 10)}` : fmtDay(r.since)}
                   </td>
-                  <td className="px-3 py-1.5 font-semibold text-slate-800 tabular-nums">{fmtWhole(r.days)}</td>
+                  <td className="px-3 py-1.5 font-semibold text-slate-800 tabular-nums">{fmtWhole(r.days, r.sinceIsAtLeast)}</td>
                 </tr>
               ))}
             </tbody>
