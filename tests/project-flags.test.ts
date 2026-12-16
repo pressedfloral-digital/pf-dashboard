@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { clearedBy, closestOrder, flagProject, type FlagInput, type ShopifyOrderFacts } from '../src/lib/projectFlags.ts';
+import { closestOrder, decisionFor, flagProject, placement, type FlagInput, type Review, type ShopifyOrderFacts } from '../src/lib/projectFlags.ts';
 
 const now = Date.parse('2026-12-16T00:00:00Z');
 const project = (o: Partial<FlagInput> = {}): FlagInput => ({
@@ -60,13 +60,29 @@ test('a reused order number takes the order closest in date', () => {
   assert.equal(closestOrder([a, b], '2026-06-02T00:00:00Z')?.id, 'b');
 });
 
-test('a review holds only for the same reason and status', () => {
-  const review = { flag: 'stale90', status: 'readyToFrame', by: 'Sam', at: '2026-12-16T00:00:00Z' };
-  assert.deepEqual(clearedBy(review, 'stale90', 'readyToFrame'), { by: 'Sam', at: '2026-12-16T00:00:00Z' });
-  assert.equal(clearedBy(review, 'refundedActive', 'readyToFrame'), null);
-  assert.equal(clearedBy(review, 'stale90', 'frameCompleted'), null);
-  assert.equal(clearedBy(review, null, 'readyToFrame'), null);
-  assert.equal(clearedBy(undefined, 'stale90', 'readyToFrame'), null);
-  // Clearly-not-work projects can't be cleared back into the counts.
-  assert.equal(clearedBy({ ...review, flag: 'refunded' }, 'refunded', 'readyToFrame'), null);
+const review: Review = { verdict: 'fine', flag: 'stale90', status: 'readyToFrame', by: 'Sam', at: '2026-12-16T00:00:00Z' };
+
+test('a fine decision holds only for the same reason and status', () => {
+  assert.deepEqual(decisionFor(review, 'stale90', 'readyToFrame'), { verdict: 'fine', by: 'Sam', at: '2026-12-16T00:00:00Z' });
+  assert.equal(decisionFor(review, 'refundedActive', 'readyToFrame'), null);
+  assert.equal(decisionFor(review, 'stale90', 'frameCompleted'), null);
+  assert.equal(decisionFor(review, null, 'readyToFrame'), null);
+  assert.equal(decisionFor(undefined, 'stale90', 'readyToFrame'), null);
+});
+
+test('an exclusion outlasts a new reason but not a status change', () => {
+  const excluded: Review = { ...review, verdict: 'excluded' };
+  assert.equal(decisionFor(excluded, 'stale180', 'readyToFrame')?.verdict, 'excluded');
+  assert.equal(decisionFor(excluded, null, 'readyToFrame')?.verdict, 'excluded');
+  assert.equal(decisionFor(excluded, 'stale90', 'frameCompleted'), null);
+});
+
+test('placement: hidden beats any decision; otherwise the decision wins', () => {
+  const at = { by: null, at: '' };
+  assert.equal(placement(null, null), 'counted');
+  assert.equal(placement('stale90', null), 'review');
+  assert.equal(placement('stale90', { verdict: 'fine', ...at }), 'counted');
+  assert.equal(placement('stale90', { verdict: 'excluded', ...at }), 'excluded');
+  assert.equal(placement(null, { verdict: 'excluded', ...at }), 'excluded');
+  assert.equal(placement('refunded', { verdict: 'fine', ...at }), 'hidden');
 });
