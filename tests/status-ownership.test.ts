@@ -5,7 +5,7 @@ import { STATUS_LOG_START, daysSince, enteredStatus, inScope, scopeForProfile, s
 const now = Date.parse('2026-12-10T00:00:00Z');
 const item = (status: string, since: string | null, location = 'Utah'): StatusItem => ({
   key: `${status}|${since}|${location}`, num: '1001', name: 'A', variant: '', status, location,
-  orderDate: '', eventDate: '', since, sinceIsAtLeast: false,
+  orderDate: '', eventDate: '', since, sinceIsAtLeast: false, product: '', flag: null, shopifyId: null,
 });
 
 test('daysSince handles missing, invalid and future dates', () => {

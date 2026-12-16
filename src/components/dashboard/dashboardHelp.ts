@@ -48,8 +48,8 @@ export const DASHBOARD_HELP = {
     source: 'Clerk sign-in accounts plus user profiles in Supabase.',
   },
   'tab.preview': {
-    what:   'Status Ownership (in progress): each manager\'s statuses, how long projects have waited in each, and the projects in a status. Visible only to accounts on the preview allowlist.',
-    source: 'PF API weekly order reports (current status) and status change log (when each project entered its status, copied every 30 minutes); managers from Team Access profiles. Access: PREVIEW_VIEW_USER_IDS (Clerk user IDs).',
+    what:   'Status Ownership (in progress): each manager\'s statuses, how long projects have waited in each, and the projects in a status. Cancelled, shipped and non-project items are hidden, and doubtful ones sit in Needs review. Visible only to accounts on the preview allowlist.',
+    source: 'PF API weekly order reports (current status) and status change log (when each project entered its status, copied every 30 minutes); Shopify orders (checked every 4 hours); managers from Team Access profiles. Access: PREVIEW_VIEW_USER_IDS (Clerk user IDs).',
   },
 
   // ── Department Dashboard ───────────────────────────────────────────────────

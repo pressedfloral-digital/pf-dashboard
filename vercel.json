@@ -35,6 +35,10 @@
     {
       "path": "/api/cron/sync-status-changes",
       "schedule": "7,37 * * * *"
+    },
+    {
+      "path": "/api/cron/sync-shopify-checks",
+      "schedule": "22 */4 * * *"
     }
   ]
 }

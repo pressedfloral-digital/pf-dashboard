@@ -4,6 +4,7 @@ import {
   DEPARTMENTS, DEPT_STATUSES, STATUS_LABELS, STATUS_LOG_START, daysSince, inScope, summarize, usualDays,
   type Department, type OwnershipScope, type StatusItem, type UsualTime,
 } from '@/lib/statusOwnership';
+import { FLAGS, type FlagKey } from '@/lib/projectFlags';
 
 // Status ownership (in-progress view, visible only to users on
 // PREVIEW_VIEW_USER_IDS — see src/lib/previewAccess.ts).
@@ -11,6 +12,10 @@ import {
 // For a manager: every status their department owns at their location, how
 // many projects are in each, and how long those projects have been waiting.
 // Click a status to list its projects, longest-waiting first.
+//
+// Projects that clearly aren't work (cancelled, shipped, shipping labels…) are
+// left out, and doubtful ones move to a "Needs review" bucket; both can be
+// listed. The rules are in src/lib/projectFlags.ts.
 
 interface ManagerOption extends OwnershipScope { id: string; name: string; role: string }
 interface Payload {
@@ -18,6 +23,8 @@ interface Payload {
   usual: UsualTime[];
   statusLog: { syncedThrough: string | null; caughtUp: boolean };
   statusLogError: string | null;
+  shopify: { checkedAt: string | null; unchecked: number; adminUrl: string };
+  shopifyError: string | null;
 }
 
 const LOCATIONS = ['Utah', 'Georgia'] as const;
@@ -85,11 +92,14 @@ export default function PreviewPage() {
   }, [manager, location]);
 
   const now = useMemo(() => (data ? new Date(data.generatedAt).getTime() : 0), [data]);
-  const scoped = useMemo(() => (data?.items ?? []).filter(i => inScope(i, scope)), [data, scope]);
+  const inView = useMemo(() => (data?.items ?? []).filter(i => inScope(i, scope)), [data, scope]);
+  const scoped = useMemo(() => inView.filter(i => !i.flag), [inView]);
+  const review = useMemo(() => inView.filter(i => i.flag && FLAGS[i.flag].action === 'review'), [inView]);
+  const hidden = useMemo(() => inView.filter(i => i.flag && FLAGS[i.flag].action === 'hide'), [inView]);
   // Projects the API has no location for can't be placed at Utah or Georgia.
   const noLocation = useMemo(
     () => (scope.location
-      ? (data?.items ?? []).filter(i => !i.location && inScope({ ...i, location: scope.location as string }, scope)).length
+      ? (data?.items ?? []).filter(i => !i.flag && !i.location && inScope({ ...i, location: scope.location as string }, scope)).length
       : 0),
     [data, scope],
   );
@@ -178,6 +188,22 @@ export default function PreviewPage() {
             )}
           </p>
 
+          {data.shopifyError ? (
+            <p className="text-xs text-red-600">The Shopify check didn&apos;t load, so cancelled and shipped projects may be included: {data.shopifyError}</p>
+          ) : data.shopify.unchecked > 0 && (
+            <p className="text-xs text-amber-700">
+              {data.shopify.unchecked} order{data.shopify.unchecked === 1 ? ' hasn’t' : 's haven’t'} been checked against Shopify yet. The check runs every 4 hours.
+            </p>
+          )}
+
+          <FlagSection
+            title="Needs review"
+            note="Not counted in the departments below until someone confirms them."
+            items={review} now={now} showLocation={!scope.location} adminUrl={data.shopify.adminUrl}
+            open={open} onOpen={setOpen}
+            box="bg-rose-50 border-rose-200" text="text-rose-800" ring="ring-rose-500"
+          />
+
           {scope.departments.map(dept => {
             const statuses = DEPT_STATUSES[dept];
             const summaries = summarize(scoped, statuses, now);
@@ -191,6 +217,7 @@ export default function PreviewPage() {
                 <div className="grid gap-3 grid-cols-2 md:grid-cols-3 lg:grid-cols-5">
                   {summaries.map(s => {
                     const usual = usualDays(data.usual, s.status, scope.location);
+                    const inReview = review.filter(i => i.status === s.status).length;
                     return (
                     <button
                       key={s.status}
@@ -204,6 +231,7 @@ export default function PreviewPage() {
                       {usual !== null && <div className="text-xs text-slate-500 tabular-nums">usually {fmtAvg(usual)}</div>}
                       <div className="text-xs text-slate-400 tabular-nums">longest {fmtWhole(s.maxDays, s.atLeast)}</div>
                       {s.unknown > 0 && s.avgDays !== null && <div className="text-xs text-slate-400 tabular-nums">{s.unknown} with no date</div>}
+                      {inReview > 0 && <div className="text-xs text-rose-700 tabular-nums">+{inReview} in review</div>}
                     </button>
                     );
                   })}
@@ -215,29 +243,85 @@ export default function PreviewPage() {
                     items={scoped.filter(i => i.status === openHere)}
                     now={now}
                     showLocation={!scope.location}
+                    adminUrl={data.shopify.adminUrl}
                   />
                 )}
               </section>
             );
           })}
+
+          <FlagSection
+            title="Hidden"
+            note="Clearly not work to do, so left out of every count above."
+            items={hidden} now={now} showLocation={!scope.location} adminUrl={data.shopify.adminUrl}
+            open={open} onOpen={setOpen}
+            box="bg-slate-50 border-slate-200" text="text-slate-600" ring="ring-slate-400"
+          />
         </>
       )}
     </div>
   );
 }
 
+/** One bucket of flagged projects: a card per reason, click to list them. */
+function FlagSection({ title, note, items, now, showLocation, adminUrl, open, onOpen, box, text, ring }: {
+  title: string; note: string; items: StatusItem[]; now: number; showLocation: boolean; adminUrl: string;
+  open: string | null; onOpen: (key: string | null) => void; box: string; text: string; ring: string;
+}) {
+  if (!items.length) return null;
+  const reasons = (Object.keys(FLAGS) as FlagKey[])
+    .map(flag => ({ flag, here: items.filter(i => i.flag === flag) }))
+    .filter(r => r.here.length);
+  const openReason = reasons.find(r => r.flag === open);
+  return (
+    <section className={`rounded-xl border p-4 space-y-3 ${box}`}>
+      <div>
+        <h3 className={`text-sm font-semibold ${text}`}>{title} · {items.length} projects</h3>
+        <p className="text-xs text-slate-500">{note}</p>
+      </div>
+      <div className="grid gap-3 grid-cols-2 md:grid-cols-3 lg:grid-cols-5">
+        {reasons.map(({ flag, here }) => (
+          <button
+            key={flag}
+            onClick={() => onOpen(open === flag ? null : flag)}
+            aria-expanded={open === flag}
+            className={`flex flex-col items-start text-left rounded-lg border border-slate-200 bg-white p-3 hover:shadow-sm transition ${open === flag ? `ring-2 ${ring}` : ''}`}
+          >
+            <div className="text-2xl font-semibold text-slate-800 tabular-nums">{here.length}</div>
+            <div className="text-xs text-slate-600">{FLAGS[flag].label}</div>
+          </button>
+        ))}
+      </div>
+      {openReason && (
+        <StatusDrillDown
+          key={`${openReason.flag}|${showLocation}`}
+          status={null}
+          title={FLAGS[openReason.flag].label}
+          items={openReason.here}
+          now={now}
+          showLocation={showLocation}
+          adminUrl={adminUrl}
+        />
+      )}
+    </section>
+  );
+}
+
 type SortCol = 'days' | 'num' | 'eventDate';
 
 // Remounted (via key) whenever the status or location changes, so staff
-// is fetched once per list shown.
-function StatusDrillDown({ status, items, now, showLocation }: { status: string; items: StatusItem[]; now: number; showLocation: boolean }) {
-  const [staff, setStaff]           = useState<Record<string, string> | null>(items.length ? null : {});
+// is fetched once per list shown. A list of flagged projects spans statuses
+// (status = null), so it shows each one's status instead of who's assigned.
+function StatusDrillDown({ status, title, items, now, showLocation, adminUrl }: {
+  status: string | null; title?: string; items: StatusItem[]; now: number; showLocation: boolean; adminUrl: string;
+}) {
+  const [staff, setStaff]           = useState<Record<string, string> | null>(items.length && status ? null : {});
   const [staffError, setStaffError] = useState(false);
   const [sort, setSort]             = useState<{ col: SortCol; dir: 1 | -1 }>({ col: 'days', dir: -1 });
   const [nums] = useState(() => [...new Set(items.map(i => i.num))]);
 
   useEffect(() => {
-    if (!nums.length) return;
+    if (!nums.length || !status) return;
     let cancelled = false;
     fetch('/api/preview/status-ownership/staff', {
       method: 'POST',
@@ -275,9 +359,9 @@ function StatusDrillDown({ status, items, now, showLocation }: { status: string;
   return (
     <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
       <div className="px-3 py-2 text-sm font-medium text-slate-700 border-b border-slate-100 flex justify-between">
-        <span>{STATUS_LABELS[status] ?? status} · {items.length} projects</span>
+        <span>{title ?? (status ? STATUS_LABELS[status] ?? status : '')} · {items.length} projects</span>
         {staffError && <span className="text-xs text-red-600">Couldn&apos;t load assigned staff</span>}
-        {nums.length > 400 && <span className="text-xs text-slate-400">Assigned staff shown for the first 400 orders</span>}
+        {status && nums.length > 400 && <span className="text-xs text-slate-400">Assigned staff shown for the first 400 orders</span>}
       </div>
       {items.length === 0 ? (
         <p className="px-3 py-4 text-sm text-slate-500">No projects in this status.</p>
@@ -288,8 +372,8 @@ function StatusDrillDown({ status, items, now, showLocation }: { status: string;
               <tr>
                 {th('num', 'Project ID')}
                 <th className="px-3 py-2 text-left font-medium">Customer</th>
-                <th className="px-3 py-2 text-left font-medium">Variant</th>
-                <th className="px-3 py-2 text-left font-medium">Assigned</th>
+                <th className="px-3 py-2 text-left font-medium">{status ? 'Variant' : 'Product'}</th>
+                <th className="px-3 py-2 text-left font-medium">{status ? 'Assigned' : 'Status'}</th>
                 {showLocation && <th className="px-3 py-2 text-left font-medium">Location</th>}
                 {th('eventDate', 'Event date')}
                 <th className="px-3 py-2 text-left font-medium">In status since</th>
@@ -299,10 +383,14 @@ function StatusDrillDown({ status, items, now, showLocation }: { status: string;
             <tbody>
               {rows.map(r => (
                 <tr key={r.key} className="border-t border-slate-100">
-                  <td className="px-3 py-1.5 font-medium text-slate-800 tabular-nums">{r.num}</td>
+                  <td className="px-3 py-1.5 font-medium text-slate-800 tabular-nums">
+                    {r.shopifyId
+                      ? <a href={adminUrl + r.shopifyId} target="_blank" rel="noreferrer" title="Open in Shopify" className="text-blue-700 hover:underline">{r.num}</a>
+                      : r.num}
+                  </td>
                   <td className="px-3 py-1.5 text-slate-700">{r.name || '—'}</td>
-                  <td className="px-3 py-1.5 text-slate-500">{r.variant || '—'}</td>
-                  <td className="px-3 py-1.5 text-slate-600">{staff === null ? '…' : staff[r.num] || '—'}</td>
+                  <td className="px-3 py-1.5 text-slate-500">{(status ? r.variant : [r.product, r.variant].filter(Boolean).join(' · ')) || '—'}</td>
+                  <td className="px-3 py-1.5 text-slate-600">{!status ? STATUS_LABELS[r.status] ?? r.status : staff === null ? '…' : staff[r.num] || '—'}</td>
                   {showLocation && <td className="px-3 py-1.5 text-slate-500">{r.location || '—'}</td>}
                   <td className="px-3 py-1.5 text-slate-500 tabular-nums">{r.eventDate || '—'}</td>
                   <td className="px-3 py-1.5 text-slate-500 tabular-nums whitespace-nowrap">

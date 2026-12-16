@@ -1,0 +1,103 @@
+// Which active projects probably aren't real work, judged against their
+// Shopify order. 'hide' means clearly not work to do; 'review' means someone
+// should look. Pure rules: facts come from src/lib/shopifyChecks.ts.
+
+/** One Shopify order, as saved in pf_shopify_order_checks.orders. */
+export interface ShopifyOrderFacts {
+  id:         string;        // numeric order id, for the admin link
+  createdAt:  string;
+  cancelled:  boolean;
+  refunded:   boolean;       // payment fully refunded
+  archived:   boolean;
+  staffEmail: boolean;       // placed with a pressedfloral.com email
+  lines:      ShopifyLineFacts[];
+}
+
+export interface ShopifyLineFacts {
+  variantId: string;
+  title:     string;
+  variant:   string;
+  quantity:  number;         // after refunds and removals
+  unshipped: number;
+  shippedAt: string | null;  // newest fulfillment that includes the line
+}
+
+export const FLAGS = {
+  notAProject:     { action: 'hide',   label: 'Shipping label, deposit or gift card' },
+  refunded:        { action: 'hide',   label: 'Cancelled, refunded or removed in Shopify' },
+  shipped:         { action: 'hide',   label: 'Shipped in Shopify, no movement here since' },
+  refundedActive:  { action: 'review', label: 'Refunded in Shopify, but may still be in production' },
+  shippedActive:   { action: 'review', label: 'Shipped in Shopify, but moved here since' },
+  archived:        { action: 'review', label: 'Order archived in Shopify, item not shipped' },
+  staff:           { action: 'review', label: 'Ordered with a staff email' },
+  notInShopify:    { action: 'review', label: 'Not found in Shopify' },
+  stale180:        { action: 'review', label: 'No status change in 180+ days' },
+  stale90:         { action: 'review', label: 'No status change in 90–179 days' },
+} as const satisfies Record<string, { action: 'hide' | 'review'; label: string }>;
+
+export type FlagKey = keyof typeof FLAGS;
+
+const DAY_MS = 86_400_000;
+// A refund this soon after the last status change could still be in someone's hands.
+const ACTIVE_DAYS = 30;
+// In-person sales are often marked fulfilled at checkout, and shipping labels
+// go out within days, so an early fulfillment doesn't mean the piece shipped.
+const REAL_SHIPMENT_DAYS = 14;
+// Status updates made while packing up can land just after the shipment.
+const SHIPMENT_GRACE_DAYS = 2;
+
+export interface FlagInput {
+  notAProject:  boolean;
+  orderedAt:    string;
+  variantId:    string;
+  productTitle: string;
+  variantTitle: string;
+  since:        string | null; // when it entered its status
+}
+
+/** The Shopify order for a project; order names repeat, so take the closest by date. */
+export function closestOrder(orders: ShopifyOrderFacts[], orderedAt: string): ShopifyOrderFacts | null {
+  const at = Date.parse(orderedAt);
+  return orders.reduce<ShopifyOrderFacts | null>((best, o) =>
+    !best || Math.abs(Date.parse(o.createdAt) - at) < Math.abs(Date.parse(best.createdAt) - at) ? o : best, null);
+}
+
+function linesFor(order: ShopifyOrderFacts, p: FlagInput): ShopifyLineFacts[] {
+  const byVariant = p.variantId ? order.lines.filter(l => l.variantId === p.variantId) : [];
+  if (byVariant.length) return byVariant;
+  const byTitle = order.lines.filter(l => l.title === p.productTitle);
+  const exact = byTitle.filter(l => l.variant === p.variantTitle);
+  return exact.length ? exact : byTitle;
+}
+
+/**
+ * The first rule that applies, or null. `orders` is undefined when Shopify
+ * hasn't been checked for this order yet, which flags nothing on that account.
+ */
+export function flagProject(p: FlagInput, orders: ShopifyOrderFacts[] | undefined, now: number): FlagKey | null {
+  if (p.notAProject) return 'notAProject';
+  const since = p.since ? Date.parse(p.since) : null;
+  const days = since === null ? null : (now - since) / DAY_MS;
+  const order = orders ? closestOrder(orders, p.orderedAt) : null;
+
+  if (order) {
+    const lines = linesFor(order, p);
+    const quantity  = lines.reduce((n, l) => n + l.quantity, 0);
+    const unshipped = lines.reduce((n, l) => n + l.unshipped, 0);
+
+    if (order.cancelled || order.refunded || (lines.length > 0 && quantity === 0)) {
+      return days !== null && days >= ACTIVE_DAYS ? 'refunded' : 'refundedActive';
+    }
+    const shippedAt = Math.max(...lines.map(l => (l.shippedAt ? Date.parse(l.shippedAt) : 0)));
+    if (lines.length > 0 && unshipped === 0 && shippedAt - Date.parse(order.createdAt) >= REAL_SHIPMENT_DAYS * DAY_MS) {
+      return since !== null && since <= shippedAt + SHIPMENT_GRACE_DAYS * DAY_MS ? 'shipped' : 'shippedActive';
+    }
+    if (order.staffEmail) return 'staff';
+    if (order.archived && unshipped > 0) return 'archived';
+  } else if (orders) {
+    return 'notInShopify';
+  }
+  if (days !== null && days >= 180) return 'stale180';
+  if (days !== null && days >= 90) return 'stale90';
+  return null;
+}
