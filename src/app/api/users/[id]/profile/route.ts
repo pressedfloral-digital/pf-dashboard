@@ -50,8 +50,12 @@ export async function GET(
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
-  // Preview access follows the impersonated user, so the tab hides while impersonating
-  const permissions = { ...derivePermissions(target), canViewPreview: canViewPreview(target.clerk_user_id) };
+  // The tab shows while impersonating only if both people can see it: its API
+  // routes check the person actually signed in.
+  const permissions = {
+    ...derivePermissions(target),
+    canViewPreview: canViewPreview(target.clerk_user_id, target.role) && canViewPreview(requestor.clerk_user_id, requestor.role),
+  };
 
   return NextResponse.json({ profile: target, permissions });
 }

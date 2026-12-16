@@ -33,7 +33,7 @@ export async function GET() {
     return NextResponse.json({ error: "No profile found" }, { status: 403 });
   }
 
-  const permissions = { ...derivePermissions(profile), canViewPreview: canViewPreview(userId) };
+  const permissions = { ...derivePermissions(profile), canViewPreview: canViewPreview(userId, profile.role) };
 
   return NextResponse.json({ profile, permissions });
 }

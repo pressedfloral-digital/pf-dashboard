@@ -172,8 +172,10 @@ export function DashboardClient({ pipeline }: { pipeline: PipelineCount[] }) {
       {mainTab === 'labor' && user?.profile.role === 'admin' && <LaborCostPage />}
       {/* ── TEAM ACCESS TAB ─────────────────────────────────────────────────── */}
       {mainTab === 'team' && user.permissions.canManageUsers && <UserManagementPage />}
-      {/* ── PREVIEW TAB (allowlisted users only; API enforces it too) ─────── */}
-      {mainTab === 'preview' && user.permissions.canViewPreview && <PreviewPage />}
+      {/* ── PREVIEW TAB (GMs and allowlisted users; API enforces it too) ──── */}
+      {mainTab === 'preview' && user.permissions.canViewPreview && (
+        <PreviewPage key={user.profile.clerk_user_id} profile={user.profile} />
+      )}
       {/* ── SCHEDULING TAB ───────────────────────────────────────────────────── */}
       {mainTab === 'scheduling' && user.permissions.canViewScheduling && (
         <SchedulePage
