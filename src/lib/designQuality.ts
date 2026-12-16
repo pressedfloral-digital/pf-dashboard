@@ -7,6 +7,8 @@ import type { Markup } from '@/lib/designQualityMarkup';
 import { choosePicks, withoutRepeats } from '@/lib/designQualityPick';
 import { normalizeAssignmentStaffName } from '@/lib/assignment-counts';
 import { canonicalPayrollName } from '@/lib/payrollNames';
+import { fetchAllRows } from '@/lib/fetchAllRows';
+import type { MyFrame } from '@/lib/designQualityMine';
 
 // Everyone's Design Quality grades are visible to, and entered by, admins,
 // general managers and managers. Anyone else sees only their own graded
@@ -86,6 +88,42 @@ export async function requirePieceViewer(pieceId: number): Promise<NextResponse 
   return designer && !designer.excluded && designerKey(designer.designer_name) === designerKey(own) ? null : notFound;
 }
 
+/**
+ * One designer's graded frames since Jan 1 of last year, newest week first.
+ * Frames still being graded, and weeks they were skipped for, are left out.
+ */
+export async function loadOwnFrames(name: string): Promise<MyFrame[]> {
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Denver' });
+  const since = `${Number(today.slice(0, 4)) - 1}-01-01`;
+  const designers = await fetchAllRows<{ id: number; designer_name: string }>((from, to) =>
+    supabase.from('design_quality_designers')
+      .select('id, designer_name')
+      .gte('week_of', since)
+      .eq('excluded', false)
+      .order('id')
+      .range(from, to));
+  const key = designerKey(name);
+  const ids = designers.filter(d => designerKey(d.designer_name) === key).map(d => d.id);
+  if (!ids.length) return [];
+  const { data, error } = await supabase
+    .from('design_quality_pieces')
+    .select('id, week_of, order_num, variant_title, scores, criterion_notes, notes')
+    .in('designer_id', ids)
+    .not('completed_at', 'is', null)
+    .order('week_of', { ascending: false })
+    .order('slot');
+  if (error) throw error;
+  return data.map(p => ({
+    id: p.id,
+    weekOf: p.week_of,
+    orderNum: p.order_num,
+    variantTitle: p.variant_title,
+    scores: p.scores ?? {},
+    criterionNotes: p.criterion_notes ?? {},
+    notes: p.notes,
+  }));
+}
+
 /** Private Supabase Storage bucket holding the design templates. */
 export const TEMPLATE_BUCKET = 'design-templates';
 
@@ -94,6 +132,9 @@ export function errorMessage(e: unknown): string {
   const msg = String((e as { message?: string })?.message ?? e);
   if (/markup/.test(msg) && /schema cache|does not exist/.test(msg)) {
     return 'Photo markup can’t be saved yet — run supabase/migrations/20261203000000_design_quality_photo_markup.sql in Supabase first.';
+  }
+  if (/slack_(accounts|sends)/.test(msg) && /schema cache|does not exist/.test(msg)) {
+    return 'Sending to Slack isn’t set up in the database yet — run supabase/migrations/20261217000000_design_quality_slack.sql in Supabase first.';
   }
   if (/design_quality_(designers|pieces)/.test(msg) && /schema cache|does not exist/.test(msg)) {
     return 'Design Quality isn’t set up in the database yet — run supabase/migrations/20261124000000_design_quality_grading.sql in Supabase first.';

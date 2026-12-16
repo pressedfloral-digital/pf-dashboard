@@ -1,5 +1,6 @@
 'use client';
 import { useState, useEffect } from "react";
+import { useSearchParams } from "next/navigation";
 import { getWeekLabel, isoMonday } from "@/lib/weekDates";
 import { useProductionAssignmentCounts } from "@/hooks/useProductionAssignmentCounts";
 import type { AssignmentDepartment } from "@/lib/assignment-counts";
@@ -82,7 +83,7 @@ function fmtDate(iso: string): string {
 }
 
 export default function MyDashboardClient({ profile }: { profile: UserProfile }) {
-  const [tab, setTab] = useState<Tab>("This Week");
+  const [tab, setTab] = useState<Tab>(useSearchParams().get("tab") === "quality" ? "My Quality" : "This Week"); // linked from Slack
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const weekIso = isoMonday(0);
