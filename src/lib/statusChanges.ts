@@ -1,5 +1,6 @@
 import { pfGet } from '@/lib/pf-api';
 import { supabase } from '@/lib/supabase';
+import { retryDropped } from '@/lib/retryDropped';
 import { STATUS_LOG_START, type LatestChange, type StatusLog, type UsualTime } from '@/lib/statusOwnership';
 
 // When each order product entered its status. The PF API logs every status
@@ -65,8 +66,10 @@ export async function syncStatusChanges(budgetMs: number): Promise<{ cursor: str
       recorded_at:        c.enteredAt,
     }));
     if (rows.length) {
-      const { error: upsertError } = await supabase.from('pf_status_changes').upsert(rows, { onConflict: 'history_uuid' });
-      if (upsertError) throw upsertError;
+      await retryDropped(async () => {
+        const { error } = await supabase.from('pf_status_changes').upsert(rows, { onConflict: 'history_uuid' });
+        if (error) throw error;
+      });
       saved += rows.length;
     }
     done = page.done;
@@ -77,9 +80,12 @@ export async function syncStatusChanges(budgetMs: number): Promise<{ cursor: str
     // change was hours ago (overnight, weekends).
     cursor = done && page.nextCursor < requestedAt ? requestedAt : page.nextCursor;
     afterUuid = page.nextHistoryUuid;
-    const { error: cursorError } = await supabase.from('pf_sync_cursors')
-      .upsert({ name: CURSOR_NAME, cursor_at: cursor, updated_at: new Date().toISOString() }, { onConflict: 'name' });
-    if (cursorError) throw cursorError;
+    const reached = cursor;
+    await retryDropped(async () => {
+      const { error } = await supabase.from('pf_sync_cursors')
+        .upsert({ name: CURSOR_NAME, cursor_at: reached, updated_at: new Date().toISOString() }, { onConflict: 'name' });
+      if (error) throw error;
+    });
   }
   return { cursor, pages, saved, done };
 }

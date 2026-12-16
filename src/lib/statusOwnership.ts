@@ -5,6 +5,8 @@
 // "Order Received" (the intake queue) isn't owned by a department there, so
 // it isn't here either.
 
+import type { FlagKey } from './projectFlags';
+
 export const DEPARTMENTS = ['Preservation', 'Design', 'Fulfillment'] as const;
 export type Department = typeof DEPARTMENTS[number];
 
@@ -72,6 +74,9 @@ export interface StatusItem {
   since:     string | null; // ISO timestamp it entered the status; null if unknown
   /** True when it entered the status some time before `since`, so days are a minimum. */
   sinceIsAtLeast: boolean;
+  product:   string;
+  flag:      FlagKey | null;  // why it may not be real work (projectFlags.ts)
+  shopifyId: string | null;   // for the Shopify admin link
 }
 
 // ── Status log ───────────────────────────────────────────────────────────────
