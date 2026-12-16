@@ -6,8 +6,8 @@ import {
 } from '@/lib/statusOwnership';
 import { FLAGS, placement, type Decision, type FlagKey, type Verdict } from '@/lib/projectFlags';
 
-// Status ownership (in-progress view, visible only to users on
-// PREVIEW_VIEW_USER_IDS — see src/lib/previewAccess.ts).
+// Status ownership (in-progress view, visible to general managers
+// and users on PREVIEW_VIEW_USER_IDS — see src/lib/previewAccess.ts).
 //
 // For a manager: every status their department owns at their location, how
 // many projects are in each, and how long those projects have been waiting.
@@ -60,11 +60,14 @@ function fmtDay(iso: string): string {
   return new Date(iso).toLocaleDateString('en-CA');
 }
 
-export default function PreviewPage() {
+export default function PreviewPage({ profile }: { profile: { clerk_user_id: string; role: string | null } }) {
   const [data, setData]         = useState<Payload | null>(null);
   const [error, setError]       = useState<string | null>(null);
   const [loading, setLoading]   = useState(true);
-  const [viewAs, setViewAs]     = useState(EVERYONE);
+  const [viewAs, setViewAs]     = useState(
+    // Managers start on their own statuses; everyone else on all of them.
+    profile.role === 'general_manager' || profile.role === 'manager' ? profile.clerk_user_id : EVERYONE,
+  );
   const [location, setLocation] = useState<string>('All');
   const [open, setOpen]         = useState<string | null>(null);
   const [saving, setSaving]       = useState<ReadonlySet<string>>(new Set()); // uuids
@@ -147,7 +150,7 @@ export default function PreviewPage() {
         <div className="flex items-center gap-2">
           <h2 className="text-lg font-semibold text-slate-800">Status Ownership</h2>
           <span className="text-xs bg-amber-50 text-amber-700 px-2 py-0.5 rounded-full border border-amber-200">
-            Only visible to you
+            In progress · general managers
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-2 text-sm">
