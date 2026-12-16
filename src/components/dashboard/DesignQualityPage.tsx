@@ -7,6 +7,7 @@ import {
 import { annotatedStatus, annotatedVersion, type Markup } from '@/lib/designQualityMarkup';
 import DesignQualityResults from './DesignQualityResults';
 import PhotoMarkup from './PhotoMarkup';
+import SendToDesigners from './SendToDesigners';
 
 // ── Types (mirror /api/design-quality) ────────────────────────────────────────
 
@@ -118,6 +119,7 @@ function GradingView() {
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
   const [openDesignerId, setOpenDesignerId] = useState<number | null>(null);
 
   const load = useCallback(async (week: string | null) => {
@@ -280,6 +282,7 @@ function GradingView() {
                 <div className="h-full bg-emerald-500" style={{ width: `${totalPieces ? (donePieces / totalPieces) * 100 : 0}%` }} />
               </div>
             </div>
+            <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={() => generate()}
               disabled={generating}
@@ -288,7 +291,14 @@ function GradingView() {
             >
               {generating ? 'Refreshing…' : 'Refresh hours & designers'}
             </button>
+            <button
+              onClick={() => setSending(true)}
+              className="px-3 py-1.5 rounded-md bg-indigo-600 text-xs font-medium text-white hover:bg-indigo-700"
+            >Send to designers</button>
+            </div>
           </div>
+
+          {sending && <SendToDesigners weekOf={data.weekOf} weekLabel={weekLabel(data.weekOf)} onClose={() => setSending(false)} />}
 
           {active.length > 0 && active.every(d => d.hours === null) && (
             <div className="rounded-md border border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-800">
