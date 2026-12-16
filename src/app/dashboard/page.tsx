@@ -22,7 +22,7 @@ export default async function DashboardPage() {
     <div className="min-h-screen bg-slate-50">
       <ImpersonationBanner />
       <Header />
-      <main className="max-w-7xl mx-auto px-6 py-8 space-y-8">
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-5 sm:py-8 space-y-8">
         {!pipeline ? (
           <div className="text-center py-20 text-slate-500">
             Failed to load dashboard data. Check your API credentials.

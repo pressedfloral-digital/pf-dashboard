@@ -4,6 +4,7 @@ import { RUBRIC, RUBRIC_KEYS, RUBRIC_MAX, piecesForHours, pieceTotal } from '../
 import { choosePicks, withoutRepeats } from '../src/lib/designQualityPick.ts';
 import { annotatedStatus, annotatedVersion, cleanMarkup, templateTransform, wrapText, type Markup } from '../src/lib/designQualityMarkup.ts';
 import { aggregate, byDesigner, forLocation, missedLines, periodsFor, type ReportPiece } from '../src/lib/designQualityReport.ts';
+import { byWeek, focusLines, fullMarkNotes, monthScores, pctOf, type MyFrame } from '../src/lib/designQualityMine.ts';
 
 const full = Object.fromEntries(RUBRIC_KEYS.map(k => [k, 1]));
 
@@ -187,4 +188,25 @@ test('saved annotated version: includes the template, and spots later edits', ()
   assert.deepEqual(cleared?.saved, saved);
   assert.equal(annotatedStatus(cleared), 'changed');
   assert.ok(!('saved' in cleanMarkup(work)!));
+});
+
+test('My Quality: weeks, months, focus lines and full-mark notes', () => {
+  const full = Object.fromEntries(RUBRIC_KEYS.map(k => [k, 1]));
+  const frame = (id: number, weekOf: string, scores = {}, criterionNotes = {}): MyFrame =>
+    ({ id, weekOf, orderNum: String(id), variantTitle: null, scores: { ...full, ...scores }, criterionNotes, notes: null });
+  const frames = [
+    frame(1, '2026-11-30', { bloom_tilt: 0 }),
+    frame(2, '2026-12-07', { bloom_tilt: 0.5, quality_straight: 0 }, { bloom_tilt: 'tilt', greenery_staggered: 'lovely' }),
+    frame(3, '2026-12-07'),
+  ];
+  const weeks = byWeek(frames);
+  assert.deepEqual(weeks.map(w => [w.weekOf, w.frames.length]), [['2026-12-07', 2], ['2026-11-30', 1]]);
+  assert.equal(weeks[0].pct, (44.5 / 46) * 100);
+  // A week counts toward the month its Monday is in, as in Results.
+  assert.deepEqual(monthScores(frames), { month: '2026-12', pct: (44.5 / 46) * 100, previous: (22 / 23) * 100 });
+  assert.equal(monthScores([frame(4, '2025-12-29'), frame(5, '2026-01-05')])?.previous, 100); // across a year
+  assert.equal(monthScores([]), null);
+  assert.deepEqual(focusLines(frames).map(l => [l.key, l.frames, l.lost]), [['bloom_tilt', 2, 1.5], ['quality_straight', 1, 1]]);
+  assert.deepEqual(fullMarkNotes(frames[1]).map(n => n.note), ['lovely']);
+  assert.equal(pctOf([]), null);
 });

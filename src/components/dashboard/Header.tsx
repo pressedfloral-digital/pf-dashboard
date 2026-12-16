@@ -15,7 +15,7 @@ export function Header() {
     setSyncing(false);
   }
   return (
-    <header className="bg-white border-b border-slate-200 px-6 py-4">
+    <header className="bg-white border-b border-slate-200 px-4 sm:px-6 py-4">
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-xl font-semibold text-slate-800">Pressed Floral</h1>

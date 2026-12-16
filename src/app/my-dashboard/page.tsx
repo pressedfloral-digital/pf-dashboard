@@ -29,7 +29,7 @@ export default async function MyDashboardPage() {
     <div className="min-h-screen bg-slate-50">
       <ImpersonationBanner />
       <Header />
-      <main className="max-w-4xl mx-auto px-6 py-8">
+      <main className="max-w-4xl mx-auto px-4 sm:px-6 py-5 sm:py-8">
         <MyDashboardClient profile={profile} />
       </main>
     </div>

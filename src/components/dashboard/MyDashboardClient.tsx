@@ -3,6 +3,7 @@ import { useState, useEffect } from "react";
 import { getWeekLabel, isoMonday } from "@/lib/weekDates";
 import { useProductionAssignmentCounts } from "@/hooks/useProductionAssignmentCounts";
 import type { AssignmentDepartment } from "@/lib/assignment-counts";
+import MyQualityTab, { useMyQuality } from "./MyQualityTab";
 import { PersonCell, DayHead, ShiftBlock, OffBlock, SHIFT_LABEL, SHIFT_TONE, type ShiftTone } from "./ScheduleBlocks";
 import { AddUnavailabilityButton, AvailabilityChips, fitShift, entriesOn, withStandardPreferred, withDefaultUnavailable, type UnavailabilityEntry } from "./Unavailability";
 
@@ -67,7 +68,7 @@ interface DashboardData {
   homeDepartment?: string | null;
 }
 
-const TABS = ["This Week", "52-Week Planner", "My Historicals", "My Scorecard"] as const;
+const TABS = ["This Week", "My Quality", "52-Week Planner", "My Historicals", "My Scorecard"] as const;
 type Tab = typeof TABS[number];
 
 function fmt(n: number | null, decimals = 1): string {
@@ -92,7 +93,8 @@ export default function MyDashboardClient({ profile }: { profile: UserProfile })
     enabled: tab === "This Week" && !!data?.memberName && (data?.deptSchedules ?? []).length > 0,
   });
 
-  const name = profile.full_name.split(" ")[0];
+  // Some profiles still have an email address as their full name.
+  const name = (profile.team_member_name || profile.full_name).split(" ")[0];
   const location = profile.location ?? "";
   const department = profile.department ?? "";
 
@@ -106,6 +108,12 @@ export default function MyDashboardClient({ profile }: { profile: UserProfile })
       .then(d => { setData(d); setLoading(false); })
       .catch(() => setLoading(false));
   }, [profile.team_member_name, profile.location, profile.department]);
+
+  const quality = useMyQuality(profile.team_member_name);
+  // For designers, plus anyone from another department with graded frames.
+  const isDesigner = [data?.homeDepartment, data?.department, department].some(d => d?.toLowerCase() === "design")
+    || (data?.deptSchedules ?? []).some(d => d.dept === "design");
+  const tabs = TABS.filter(t => t !== "My Quality" || isDesigner || !!quality.data?.frames.length);
 
   const [availError, setAvailError] = useState<string | null>(null);
   // Team members add/remove only their own availability — the API keeps
@@ -134,12 +142,12 @@ export default function MyDashboardClient({ profile }: { profile: UserProfile })
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="bg-white rounded-xl border border-gray-200 px-6 py-5 flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-semibold text-gray-900">Hi, {name} 👋</h1>
+      <div className="bg-white rounded-xl border border-gray-200 px-4 py-4 sm:px-6 sm:py-5 flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-xl font-semibold text-gray-900 wrap-anywhere">Hi, {name} 👋</h1>
           <p className="text-sm text-gray-500 mt-0.5 capitalize">{department} · {location}</p>
         </div>
-        <div className="text-right">
+        <div className="shrink-0 text-right">
           <div className="text-xs text-gray-400">Week of</div>
           <div className="text-sm font-medium text-gray-700">
             {data?.thisWeek?.weekOf ? fmtDate(data.thisWeek.weekOf) : new Date().toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}
@@ -148,12 +156,12 @@ export default function MyDashboardClient({ profile }: { profile: UserProfile })
       </div>
 
       {/* Tabs */}
-      <div className="flex border-b border-slate-200">
-        {TABS.map(t => (
+      <div className="flex overflow-x-auto overflow-y-hidden [scrollbar-width:none] border-b border-slate-200">
+        {tabs.map(t => (
           <button
             key={t}
             onClick={() => setTab(t)}
-            className={`px-5 py-3 text-sm font-medium border-b-2 -mb-px transition-colors ${
+            className={`shrink-0 whitespace-nowrap px-3.5 sm:px-5 py-3 text-sm font-medium border-b-2 transition-colors ${
               tab === t ? "border-[#703C2E] text-[#703C2E]" : "border-transparent text-slate-500 hover:text-slate-700"
             }`}
           >
@@ -208,6 +216,8 @@ export default function MyDashboardClient({ profile }: { profile: UserProfile })
               />
             </div>
           )}
+
+          {tab === "My Quality" && <MyQualityTab {...quality} />}
 
           {/* 52-Week Planner */}
           {tab === "52-Week Planner" && (
@@ -392,8 +402,8 @@ function LiveStatCards({ memberName, deptSchedules, scheduledHours, actuals }: {
     !p.live ? "no live count" : p.actual !== null ? `Actual ${p.fmtU(p.actual)}` : actuals.loading ? "Actual …" : "Actual —";
 
   return (
-    <div className="grid grid-cols-3 gap-4">
-      <div className="bg-white rounded-xl border border-gray-200 px-5 py-4">
+    <div className="grid grid-cols-3 gap-2 sm:gap-4">
+      <div className="bg-white rounded-xl border border-gray-200 px-3 sm:px-5 py-4">
         <div className="text-xs font-medium text-gray-400 uppercase tracking-wide mb-1">Scheduled Hours</div>
         <div className="text-2xl font-semibold text-gray-900">{fmt(scheduledHours)}</div>
         {flex ? (
@@ -407,7 +417,7 @@ function LiveStatCards({ memberName, deptSchedules, scheduledHours, actuals }: {
         )}
       </div>
 
-      <div className="bg-white rounded-xl border border-gray-200 px-5 py-4">
+      <div className="bg-white rounded-xl border border-gray-200 px-3 sm:px-5 py-4">
         <div className="text-xs font-medium text-gray-400 uppercase tracking-wide mb-1">
           {flex ? "Goals This Week" : `${single.d.dept === "design" ? "Frames" : single.d.dept === "resin" ? "Units" : "Orders"} This Week`}
         </div>
@@ -419,7 +429,7 @@ function LiveStatCards({ memberName, deptSchedules, scheduledHours, actuals }: {
                   <span className="text-xs font-medium text-gray-600 capitalize">{d.dept}</span>
                   <span className="text-lg font-semibold text-gray-900">{p.weekGoal !== null ? p.fmtU(p.weekGoal) : "—"}</span>
                 </div>
-                <div className="flex items-baseline justify-between gap-2 text-xs">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-2 text-xs">
                   <span className="text-sky-600 font-medium">{actualText(p)}</span>
                   {p.paceLabel && <span className={`font-semibold ${p.tone?.text ?? ""}`}>{p.paceLabel}</span>}
                 </div>
@@ -429,7 +439,7 @@ function LiveStatCards({ memberName, deptSchedules, scheduledHours, actuals }: {
         ) : (
           <>
             <div className="text-2xl font-semibold text-gray-900">{single.p.weekGoal !== null ? round1(single.p.weekGoal) : "—"}</div>
-            <div className="mt-0.5 flex items-baseline justify-between gap-2 text-xs">
+            <div className="mt-0.5 flex flex-wrap items-baseline justify-between gap-x-2 text-xs">
               <span className="text-sky-600 font-medium">{actualText(single.p)}</span>
               {single.p.paceLabel && <span className={`font-semibold ${single.p.tone?.text ?? ""}`}>{single.p.paceLabel}</span>}
             </div>
@@ -438,7 +448,7 @@ function LiveStatCards({ memberName, deptSchedules, scheduledHours, actuals }: {
         {status && <div className="text-[10px] text-gray-400 mt-1">{status}</div>}
       </div>
 
-      <div className="bg-white rounded-xl border border-gray-200 px-5 py-4">
+      <div className="bg-white rounded-xl border border-gray-200 px-3 sm:px-5 py-4">
         <div className="text-xs font-medium text-gray-400 uppercase tracking-wide mb-1">{flex ? "Target Ratios" : "Target Ratio"}</div>
         {flex ? (
           <div className="space-y-2">
@@ -455,7 +465,7 @@ function LiveStatCards({ memberName, deptSchedules, scheduledHours, actuals }: {
         ) : (
           <>
             <div className="text-2xl font-semibold text-gray-900">{single.p.ratio !== null ? single.p.ratio.toFixed(2) : "—"}</div>
-            <div className="mt-0.5 flex items-baseline justify-between gap-2 text-xs">
+            <div className="mt-0.5 flex flex-wrap items-baseline justify-between gap-x-2 text-xs">
               <span className="text-gray-400">hrs / {single.p.unitPer}</span>
               <span className={`font-medium ${single.p.ratioTone}`}>Live {single.p.liveRatio !== null ? single.p.liveRatio.toFixed(2) : "—"}</span>
             </div>

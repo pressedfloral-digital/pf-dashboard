@@ -36,11 +36,13 @@ type Drag =
   | { kind: 'text' }
   | { kind: 'template'; from: Point; start: TemplatePlacement; corner: string | null; now: TemplatePlacement };
 
-export default function PhotoMarkup({ pieceId, value, onChange, original = false }: {
+export default function PhotoMarkup({ pieceId, value, onChange, original = false, savedTemplateUrl }: {
   pieceId: number;
   value: Annotations | null | undefined;
   /** Show just the photo, with nothing over it. */
   original?: boolean;
+  /** Link to the one template used, for viewers who can't list them all (My Quality). */
+  savedTemplateUrl?: string | null;
   onChange?: (markup: Markup | null) => void;
 }) {
   const editable = !!onChange;
@@ -66,14 +68,16 @@ export default function PhotoMarkup({ pieceId, value, onChange, original = false
 
   const height = UNITS * (ratio ?? 0.8);
 
+  const listTemplates = savedTemplateUrl === undefined;
   useEffect(() => {
+    if (!listTemplates) return;
     let live = true;
     fetch('/api/design-quality/templates')
       .then(r => (r.ok ? r.json() : { templates: [] }))
       .then(d => { if (live) setTemplates(d.templates ?? []); })
       .catch(() => { /* the photo still works without templates */ });
     return () => { live = false; };
-  }, []);
+  }, [listTemplates]);
 
   const emit = (nextItems: MarkupItem[], nextTemplate: TemplatePlacement | null) =>
     onChange?.(nextItems.length || nextTemplate ? { v: 1, items: nextItems, template: nextTemplate } : null);
@@ -201,11 +205,13 @@ export default function PhotoMarkup({ pieceId, value, onChange, original = false
       : { file, ...insideFrame(height), r: 0, o: 1, on: true });
   };
 
-  const templateUrl = template ? templates.find(t => t.file === template.file)?.url : undefined;
+  const templateUrl = template ? savedTemplateUrl ?? templates.find(t => t.file === template.file)?.url : undefined;
+  // Viewing on a phone: bigger buttons, and no box around the photo to shrink it.
+  const viewBtn = editable ? '' : 'max-sm:h-11 max-sm:min-w-11';
   const cursor = tool === 'move' ? (zoom > 1 ? 'grab' : 'default') : tool === 'template' ? 'move' : tool === 'text' ? 'text' : 'crosshair';
 
   return (
-    <div className="space-y-2 rounded-lg border border-slate-200 bg-white p-3">
+    <div className={`space-y-2 rounded-lg border-slate-200 bg-white ${editable ? 'border p-3' : 'sm:border sm:p-3'}`}>
       <div className="flex flex-wrap items-center gap-1.5">
         {editable && (
           <>
@@ -223,9 +229,9 @@ export default function PhotoMarkup({ pieceId, value, onChange, original = false
         <span className="ml-auto flex items-center gap-1.5">
           {/* Always there, so the photo doesn't move when the first mark is made. */}
           <button type="button" title={showMarkup ? 'Hide markup' : 'Show markup'} aria-label={showMarkup ? 'Hide markup' : 'Show markup'} disabled={!items.length || original}
-            onClick={() => setShowMarkup(v => !v)} className={`${BTN} ${OFF}`}>{showMarkup ? <EyeOff size={15} /> : <Eye size={15} />}</button>
-          <button type="button" title="Zoom out" aria-label="Zoom out" disabled={zoom === ZOOMS[0]} onClick={() => changeZoom(-1)} className={`${BTN} ${OFF}`}><ZoomOut size={15} /></button>
-          <button type="button" title="Zoom in" aria-label="Zoom in" disabled={zoom === ZOOMS[ZOOMS.length - 1]} onClick={() => changeZoom(1)} className={`${BTN} ${OFF}`}><ZoomIn size={15} /></button>
+            onClick={() => setShowMarkup(v => !v)} className={`${BTN} ${OFF} ${viewBtn}`}>{showMarkup ? <EyeOff size={15} /> : <Eye size={15} />}</button>
+          <button type="button" title="Zoom out" aria-label="Zoom out" disabled={zoom === ZOOMS[0]} onClick={() => changeZoom(-1)} className={`${BTN} ${OFF} ${viewBtn}`}><ZoomOut size={15} /></button>
+          <button type="button" title="Zoom in" aria-label="Zoom in" disabled={zoom === ZOOMS[ZOOMS.length - 1]} onClick={() => changeZoom(1)} className={`${BTN} ${OFF} ${viewBtn}`}><ZoomIn size={15} /></button>
         </span>
       </div>
 
@@ -262,7 +268,7 @@ export default function PhotoMarkup({ pieceId, value, onChange, original = false
           )}
           {template && (
             <>
-              <button type="button" onClick={() => commitTemplate({ ...template, on: !template.on })} className={`${BTN} ${OFF}`}>
+              <button type="button" onClick={() => commitTemplate({ ...template, on: !template.on })} className={`${BTN} ${OFF} ${viewBtn}`}>
                 {template.on ? <EyeOff size={15} /> : <Eye size={15} />}{template.on ? 'Hide template' : 'Show template'}
               </button>
               <label className="flex items-center gap-1.5">Opacity

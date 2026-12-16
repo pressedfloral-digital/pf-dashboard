@@ -148,12 +148,12 @@ export function byDesigner(pieces: ReportPiece[]): { designer: string; location:
 }
 
 /** The rubric lines a frame lost points on, for the drill-down. */
-export function missedLines(p: ReportPiece): { section: string; text: string; score: number; note: string | null }[] {
+export function missedLines(p: Pick<ReportPiece, 'scores' | 'criterionNotes'>): { section: string; text: string; score: number; note: string | null }[] {
   return RUBRIC.flatMap(s => s.criteria
     .filter(c => (p.scores[c.key] ?? 0) < 1)
     .map(c => ({ section: s.title, text: c.text, score: p.scores[c.key] ?? 0, note: p.criterionNotes[c.key] ?? null })));
 }
 
-export function pieceScore(p: ReportPiece): number {
+export function pieceScore(p: Pick<ReportPiece, 'scores'>): number {
   return RUBRIC.reduce((t, s) => t + s.criteria.reduce((u, c) => u + (p.scores[c.key] ?? 0), 0), 0);
 }

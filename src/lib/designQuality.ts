@@ -5,9 +5,12 @@ import { supabase } from '@/lib/supabase';
 import type { QualifyingFrame } from '@/lib/designQualitySelection';
 import type { Markup } from '@/lib/designQualityMarkup';
 import { choosePicks, withoutRepeats } from '@/lib/designQualityPick';
+import { normalizeAssignmentStaffName } from '@/lib/assignment-counts';
+import { canonicalPayrollName } from '@/lib/payrollNames';
 
-// Design Quality grades are visible to, and entered by, admins, general
-// managers and managers. Designers ('user' role) and viewers never see them.
+// Everyone's Design Quality grades are visible to, and entered by, admins,
+// general managers and managers. Anyone else sees only their own graded
+// frames, through My Quality on My Dashboard (requirePieceViewer below).
 const GRADER_ROLES = new Set(['admin', 'general_manager', 'manager']);
 
 export interface Grader {
@@ -30,6 +33,61 @@ export async function requireGrader(): Promise<Grader | NextResponse> {
   }
   return { userId, name: data.full_name || data.email || 'Unknown', role: data.role };
 }
+
+/**
+ * The same key for every spelling of one person's name. Grades are stored
+ * under the payroll spelling, which can differ from the name on their login.
+ */
+export function designerKey(name: string): string {
+  return normalizeAssignmentStaffName(canonicalPayrollName(name));
+}
+
+/**
+ * Whose frames My Quality shows: the caller's own, or `asMember`'s when a
+ * grader is using "View as". Goes by team_member_name, which only Team Access
+ * can set, and never by full_name. Null when the login has no team member name.
+ */
+export async function requireOwnName(asMember: string | null): Promise<{ name: string | null } | NextResponse> {
+  const { userId } = await auth();
+  if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const { data, error } = await supabase
+    .from('user_profiles').select('role, team_member_name').eq('clerk_user_id', userId).maybeSingle();
+  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (!data) return NextResponse.json({ error: 'No profile' }, { status: 403 });
+  const own = (data.team_member_name as string | null)?.trim() || null;
+  if (!asMember || asMember.trim() === own) return { name: own };
+  if (!GRADER_ROLES.has(data.role)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  return { name: asMember.trim() };
+}
+
+/**
+ * Lets graders open any frame, and designers only their own once it's marked
+ * graded. Returns the refusal, or null when allowed. Someone else's frame
+ * reads as not found.
+ */
+export async function requirePieceViewer(pieceId: number): Promise<NextResponse | null> {
+  const { userId } = await auth();
+  if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const { data: profile, error } = await supabase
+    .from('user_profiles').select('role, team_member_name').eq('clerk_user_id', userId).maybeSingle();
+  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (profile && GRADER_ROLES.has(profile.role)) return null;
+
+  const notFound = NextResponse.json({ error: 'Not found' }, { status: 404 });
+  const own = (profile?.team_member_name as string | null | undefined)?.trim();
+  if (!own) return notFound;
+  const { data: piece, error: pErr } = await supabase
+    .from('design_quality_pieces').select('designer_id').eq('id', pieceId).not('completed_at', 'is', null).maybeSingle();
+  if (pErr) return NextResponse.json({ error: errorMessage(pErr) }, { status: 500 });
+  if (!piece) return notFound;
+  const { data: designer, error: dErr } = await supabase
+    .from('design_quality_designers').select('designer_name, excluded').eq('id', piece.designer_id).maybeSingle();
+  if (dErr) return NextResponse.json({ error: errorMessage(dErr) }, { status: 500 });
+  return designer && !designer.excluded && designerKey(designer.designer_name) === designerKey(own) ? null : notFound;
+}
+
+/** Private Supabase Storage bucket holding the design templates. */
+export const TEMPLATE_BUCKET = 'design-templates';
 
 /** Error text for the API response — plain English when the tables aren't set up yet. */
 export function errorMessage(e: unknown): string {
