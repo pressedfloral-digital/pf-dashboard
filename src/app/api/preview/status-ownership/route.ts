@@ -5,7 +5,7 @@ import { errorMessage } from '@/lib/errorMessage';
 import { retryDropped } from '@/lib/retryDropped';
 import { isNonDesignProduct } from '@/lib/designInventory';
 import { scanActiveProjects } from '@/lib/previewProjects';
-import { clearedBy, closestOrder, flagProject, type Review } from '@/lib/projectFlags';
+import { closestOrder, decisionFor, flagProject, placement, type Review } from '@/lib/projectFlags';
 import { loadReviews } from '@/lib/projectReviews';
 import { loadShopifyChecks, type ShopifyChecks } from '@/lib/shopifyChecks';
 import { loadStatusLog, loadUsualTimes } from '@/lib/statusChanges';
@@ -27,7 +27,7 @@ export async function GET() {
   if (denied) return denied;
 
   try {
-    const { projects, testOrdersHidden, failedMonths } = await scanActiveProjects(SCAN_BUDGET_MS);
+    const { projects, failedMonths } = await scanActiveProjects(SCAN_BUDGET_MS);
 
     // Counts and lists still work without the status log; only days are lost.
     let log: StatusLog = { syncedThrough: null, caughtUp: false, latest: {} };
@@ -57,6 +57,7 @@ export async function GET() {
     }
 
     const now = Date.now();
+    // Projects that clearly aren't work never reach the page.
     const items: StatusItem[] = projects.map(({ key, num, status, report: r }) => {
       const entered = enteredStatus({ orderProductUuid: r.orderProductUuid, status, orderedAt: r.originalOrderDate }, log);
       const orders = checks.orders[num];
@@ -80,11 +81,11 @@ export async function GET() {
         ...entered,
         product:   r.productTitle ?? '',
         flag,
-        cleared:   clearedBy(r.orderProductUuid ? reviews.get(r.orderProductUuid) : undefined, flag, status),
+        decision:  decisionFor(r.orderProductUuid ? reviews.get(r.orderProductUuid) : undefined, flag, status),
         uuid:      r.orderProductUuid ?? null,
         shopifyId: orders ? closestOrder(orders, r.originalOrderDate ?? '')?.id ?? null : null,
       };
-    });
+    }).filter(i => placement(i.flag, i.decision) !== 'hidden');
 
     const profiles = await retryDropped(async () => {
       const { data, error } = await supabase
@@ -104,7 +105,7 @@ export async function GET() {
     }));
 
     return NextResponse.json({
-      items, managers, failedMonths, testOrdersHidden, usual, statusLogError, shopifyError, reviewsError,
+      items, managers, failedMonths, usual, statusLogError, shopifyError, reviewsError,
       statusLog: { syncedThrough: log.syncedThrough, caughtUp: log.caughtUp },
       shopify: {
         checkedAt: checks.checkedAt,

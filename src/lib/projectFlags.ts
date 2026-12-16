@@ -107,16 +107,31 @@ export function flagProject(p: FlagInput, orders: ShopifyOrderFacts[] | undefine
 
 // ── Reviews ──────────────────────────────────────────────────────────────────
 
-/** Someone marked a project in "Needs review" as fine. */
-export interface Review { flag: string; status: string; by: string | null; at: string }
+export const VERDICTS = ['fine', 'excluded'] as const;
+/** 'fine' counts the project in its department again; 'excluded' leaves it out. */
+export type Verdict = typeof VERDICTS[number];
 
-export interface Cleared { by: string | null; at: string }
+/** What someone decided about a project in "Needs review". */
+export interface Review { verdict: Verdict; flag: string; status: string; by: string | null; at: string }
+
+export interface Decision { verdict: Verdict; by: string | null; at: string }
 
 /**
- * A review still counts only while the project is flagged for the same reason
- * in the same status. A new reason (say, a refund) needs a fresh look.
+ * The decision that still applies to a project, if any. Both kinds end when
+ * its status changes. 'fine' also ends when it's flagged for a new reason
+ * (say, a refund), which needs a fresh look; an excluded project stays out.
  */
-export function clearedBy(review: Review | undefined, flag: FlagKey | null, status: string): Cleared | null {
-  if (!review || !flag || FLAGS[flag].action !== 'review') return null;
-  return review.flag === flag && review.status === status ? { by: review.by, at: review.at } : null;
+export function decisionFor(review: Review | undefined, flag: FlagKey | null, status: string): Decision | null {
+  if (!review || review.status !== status) return null;
+  if (review.verdict === 'fine' && (review.flag !== flag || FLAGS[flag].action !== 'review')) return null;
+  return { verdict: review.verdict, by: review.by, at: review.at };
+}
+
+export type Placement = 'counted' | 'review' | 'excluded' | 'hidden';
+
+/** Where a project goes on the page. */
+export function placement(flag: FlagKey | null, decision: Decision | null): Placement {
+  if (flag && FLAGS[flag].action === 'hide') return 'hidden';
+  if (decision) return decision.verdict === 'fine' ? 'counted' : 'excluded';
+  return flag ? 'review' : 'counted';
 }

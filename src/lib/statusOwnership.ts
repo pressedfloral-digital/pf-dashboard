@@ -5,7 +5,7 @@
 // "Order Received" (the intake queue) isn't owned by a department there, so
 // it isn't here either.
 
-import type { Cleared, FlagKey } from './projectFlags';
+import type { Decision, FlagKey } from './projectFlags';
 
 export const DEPARTMENTS = ['Preservation', 'Design', 'Fulfillment'] as const;
 export type Department = typeof DEPARTMENTS[number];
@@ -76,7 +76,7 @@ export interface StatusItem {
   sinceIsAtLeast: boolean;
   product:   string;
   flag:      FlagKey | null;  // why it may not be real work (projectFlags.ts)
-  cleared:   Cleared | null;  // marked as fine, so counted despite the flag
+  decision:  Decision | null; // what someone decided when reviewing it
   shopifyId: string | null;   // for the Shopify admin link
   uuid:      string | null;   // orderProductUuid, to save a review against
 }

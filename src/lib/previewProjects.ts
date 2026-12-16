@@ -34,14 +34,12 @@ const MONTHS = 48;
  */
 export async function scanActiveProjects(budgetMs: number): Promise<{
   projects: ActiveProject[];
-  testOrdersHidden: number;   // order products screened out as test orders
   failedMonths: string[];     // 'YYYY-MM', newest first
 }> {
   const started = Date.now();
   const today = new Date();
   const lineKey = weeklyReportLineKeyer();
   const projects: ActiveProject[] = [];
-  let testOrdersHidden = 0;
   const failedMonths: string[] = [];
 
   for (let m = 0; m < MONTHS; m++) {
@@ -53,7 +51,7 @@ export async function scanActiveProjects(budgetMs: number): Promise<{
     if (!rows) { failedMonths.push(fmtDate(first).slice(0, 7)); continue; }
     for (const r of rows) {
       if (!r.status || !OWNED_STATUSES.has(r.status)) continue;
-      if (isPreviewTestOrderName(r.orderName)) { testOrdersHidden++; continue; }
+      if (isPreviewTestOrderName(r.orderName)) continue;
       const num = String(r.orderNumber ?? r.shopifyOrderNumber ?? '');
       if (!num) continue;
       const key = lineKey(num, r);
@@ -61,5 +59,5 @@ export async function scanActiveProjects(budgetMs: number): Promise<{
       projects.push({ key, num, status: r.status, report: r });
     }
   }
-  return { projects, testOrdersHidden, failedMonths };
+  return { projects, failedMonths };
 }

@@ -4,7 +4,7 @@ import {
   DEPARTMENTS, DEPT_STATUSES, STATUS_LABELS, STATUS_LOG_START, daysSince, inScope, summarize, usualDays,
   type Department, type OwnershipScope, type StatusItem, type UsualTime,
 } from '@/lib/statusOwnership';
-import { FLAGS, type Cleared, type FlagKey } from '@/lib/projectFlags';
+import { FLAGS, placement, type Decision, type FlagKey, type Verdict } from '@/lib/projectFlags';
 
 // Status ownership (in-progress view, visible only to users on
 // PREVIEW_VIEW_USER_IDS — see src/lib/previewAccess.ts).
@@ -14,12 +14,13 @@ import { FLAGS, type Cleared, type FlagKey } from '@/lib/projectFlags';
 // Click a status to list its projects, longest-waiting first.
 //
 // Projects that clearly aren't work (cancelled, shipped, shipping labels…) are
-// left out, and doubtful ones move to a "Needs review" bucket until someone
-// marks them as fine; all can be listed. The rules are in src/lib/projectFlags.ts.
+// left out by the API, and doubtful ones move to a "Needs review" bucket until
+// someone marks them as fine or excludes them. The rules are in
+// src/lib/projectFlags.ts.
 
 interface ManagerOption extends OwnershipScope { id: string; name: string; role: string }
 interface Payload {
-  items: StatusItem[]; managers: ManagerOption[]; failedMonths: string[]; testOrdersHidden: number; generatedAt: string;
+  items: StatusItem[]; managers: ManagerOption[]; failedMonths: string[]; generatedAt: string;
   usual: UsualTime[];
   statusLog: { syncedThrough: string | null; caughtUp: boolean };
   statusLogError: string | null;
@@ -30,10 +31,10 @@ interface Payload {
 
 const LOCATIONS = ['Utah', 'Georgia'] as const;
 const EVERYONE = '__all__';
-const CLEARED = '__cleared__'; // `open` value for the "Marked as fine" list
+const REVIEWED = '__reviewed__'; // `open` value for the "Reviewed" list
 
 /** A button on each row of a list. */
-interface RowAction { label: string; run: (item: StatusItem) => void; saving: ReadonlySet<string> }
+interface RowAction { label: string; run: (item: StatusItem) => void }
 
 const DEPT_STYLE: Record<Department, { box: string; text: string; ring: string }> = {
   Preservation: { box: 'bg-green-50 border-green-200',   text: 'text-green-800',  ring: 'ring-green-500' },
@@ -89,25 +90,25 @@ export default function PreviewPage() {
     fetchData();
   }
 
-  // Marks a project in "Needs review" as fine, or undoes that. The page
-  // updates once it's saved, without reloading everything.
-  async function setReviewed(item: StatusItem, fine: boolean) {
+  // Saves a decision on a project in "Needs review", or undoes it (null). The
+  // page updates once it's saved, without reloading everything.
+  async function decide(item: StatusItem, verdict: Verdict | null) {
     const id = item.uuid;
     if (!id || saving.has(id)) return;
     setSaving(s => new Set(s).add(id));
     setSaveError(null);
     try {
-      const res = fine
+      const res = verdict
         ? await fetch('/api/preview/status-ownership/reviews', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ id, flag: item.flag, status: item.status }),
+            body: JSON.stringify({ id, verdict, flag: item.flag, status: item.status }),
           })
         : await fetch(`/api/preview/status-ownership/reviews?id=${id}`, { method: 'DELETE' });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(body.error ?? `Request failed (${res.status})`);
-      const cleared: Cleared | null = fine ? body.cleared : null;
-      setData(d => d && { ...d, items: d.items.map(i => (i.uuid === id ? { ...i, cleared } : i)) });
+      const decision: Decision | null = verdict ? body.decision : null;
+      setData(d => d && { ...d, items: d.items.map(i => (i.uuid === id ? { ...i, decision } : i)) });
     } catch (e) {
       setSaveError(`Couldn't save #${item.num}: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
@@ -126,14 +127,13 @@ export default function PreviewPage() {
 
   const now = useMemo(() => (data ? new Date(data.generatedAt).getTime() : 0), [data]);
   const inView = useMemo(() => (data?.items ?? []).filter(i => inScope(i, scope)), [data, scope]);
-  const scoped = useMemo(() => inView.filter(i => !i.flag || i.cleared), [inView]);
-  const review = useMemo(() => inView.filter(i => i.flag && FLAGS[i.flag].action === 'review' && !i.cleared), [inView]);
-  const cleared = useMemo(() => inView.filter(i => i.cleared), [inView]);
-  const hidden = useMemo(() => inView.filter(i => i.flag && FLAGS[i.flag].action === 'hide'), [inView]);
+  const scoped = useMemo(() => inView.filter(i => placement(i.flag, i.decision) === 'counted'), [inView]);
+  const review = useMemo(() => inView.filter(i => placement(i.flag, i.decision) === 'review'), [inView]);
+  const reviewed = useMemo(() => inView.filter(i => i.decision), [inView]);
   // Projects the API has no location for can't be placed at Utah or Georgia.
   const noLocation = useMemo(
     () => (scope.location
-      ? (data?.items ?? []).filter(i => (!i.flag || i.cleared) && !i.location && inScope({ ...i, location: scope.location as string }, scope)).length
+      ? (data?.items ?? []).filter(i => placement(i.flag, i.decision) === 'counted' && !i.location && inScope({ ...i, location: scope.location as string }, scope)).length
       : 0),
     [data, scope],
   );
@@ -214,9 +214,6 @@ export default function PreviewPage() {
                 {data.failedMonths.length === 1 ? ' that month' : ' those months'} are missing. Try Refresh.
               </span>
             )}
-            {data.testOrdersHidden > 0 && (
-              <span> {data.testOrdersHidden} test-order project{data.testOrdersHidden === 1 ? ' is' : 's are'} hidden.</span>
-            )}
             {noLocation > 0 && (
               <span> {noLocation} project{noLocation === 1 ? ' has' : 's have'} no location set and only appear under All locations.</span>
             )}
@@ -231,7 +228,7 @@ export default function PreviewPage() {
           )}
 
           {data.reviewsError && (
-            <p className="text-xs text-red-600">Projects marked as fine didn&apos;t load, so they&apos;re back in review for now: {data.reviewsError}</p>
+            <p className="text-xs text-red-600">Past reviews didn&apos;t load, so reviewed projects are back in review for now: {data.reviewsError}</p>
           )}
           {saveError && (
             <div role="alert" className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 rounded-lg border border-red-200 bg-white px-4 py-2 text-sm text-red-600 shadow-lg">
@@ -243,7 +240,11 @@ export default function PreviewPage() {
           <FlagSection
             title="Needs review"
             note="Not counted in the departments below until someone marks them as fine."
-            action={{ label: 'This one’s fine', run: i => setReviewed(i, true), saving }}
+            saving={saving}
+            actions={[
+              { label: 'This one’s fine', run: i => decide(i, 'fine') },
+              { label: 'Exclude', run: i => decide(i, 'excluded') },
+            ]}
             items={review} now={now} showLocation={!scope.location} adminUrl={data.shopify.adminUrl}
             open={open} onOpen={setOpen}
             box="bg-rose-50 border-rose-200" text="text-rose-800" ring="ring-rose-500"
@@ -295,31 +296,27 @@ export default function PreviewPage() {
             );
           })}
 
-          {cleared.length > 0 && (
+          {reviewed.length > 0 && (
             <section className="rounded-xl border p-4 space-y-3 bg-slate-50 border-slate-200">
-              <button className="text-left" onClick={() => setOpen(open === CLEARED ? null : CLEARED)} aria-expanded={open === CLEARED}>
+              <button className="text-left" onClick={() => setOpen(open === REVIEWED ? null : REVIEWED)} aria-expanded={open === REVIEWED}>
                 <h3 className="text-sm font-semibold text-slate-600">
-                  Marked as fine · {cleared.length} project{cleared.length === 1 ? '' : 's'} <span className="font-normal text-blue-700">{open === CLEARED ? 'Hide' : 'Show'}</span>
+                  Reviewed · {reviewed.filter(i => i.decision?.verdict === 'fine').length} fine, {reviewed.filter(i => i.decision?.verdict === 'excluded').length} excluded{' '}
+                  <span className="font-normal text-blue-700">{open === REVIEWED ? 'Hide' : 'Show'}</span>
                 </h3>
-                <p className="text-xs text-slate-500">Counted in the departments above. One comes back for review if its reason or status changes.</p>
+                <p className="text-xs text-slate-500">
+                  Fine projects count in the departments above; excluded ones don&apos;t. A decision ends when the project&apos;s
+                  status changes, and a fine one also comes back for review if a new reason turns up.
+                </p>
               </button>
-              {open === CLEARED && (
+              {open === REVIEWED && (
                 <StatusDrillDown
-                  status={null} title="Marked as fine" items={cleared} now={now}
+                  status={null} title="Reviewed" items={reviewed} now={now}
                   showLocation={!scope.location} adminUrl={data.shopify.adminUrl}
-                  action={{ label: 'Undo', run: i => setReviewed(i, false), saving }}
+                  actions={[{ label: 'Undo', run: i => decide(i, null) }]} saving={saving}
                 />
               )}
             </section>
           )}
-
-          <FlagSection
-            title="Hidden"
-            note="Clearly not work to do, so left out of every count above."
-            items={hidden} now={now} showLocation={!scope.location} adminUrl={data.shopify.adminUrl}
-            open={open} onOpen={setOpen}
-            box="bg-slate-50 border-slate-200" text="text-slate-600" ring="ring-slate-400"
-          />
         </>
       )}
     </div>
@@ -327,9 +324,9 @@ export default function PreviewPage() {
 }
 
 /** One bucket of flagged projects: a card per reason, click to list them. */
-function FlagSection({ title, note, items, now, showLocation, adminUrl, open, onOpen, action, box, text, ring }: {
+function FlagSection({ title, note, items, now, showLocation, adminUrl, open, onOpen, actions, saving, box, text, ring }: {
   title: string; note: string; items: StatusItem[]; now: number; showLocation: boolean; adminUrl: string;
-  open: string | null; onOpen: (key: string | null) => void; action?: RowAction; box: string; text: string; ring: string;
+  open: string | null; onOpen: (key: string | null) => void; actions: RowAction[]; saving: ReadonlySet<string>; box: string; text: string; ring: string;
 }) {
   if (!items.length) return null;
   const reasons = (Object.keys(FLAGS) as FlagKey[])
@@ -364,7 +361,8 @@ function FlagSection({ title, note, items, now, showLocation, adminUrl, open, on
           now={now}
           showLocation={showLocation}
           adminUrl={adminUrl}
-          action={action}
+          actions={actions}
+          saving={saving}
         />
       )}
     </section>
@@ -376,8 +374,9 @@ type SortCol = 'days' | 'num' | 'eventDate';
 // Remounted (via key) whenever the status or location changes, so staff
 // is fetched once per list shown. A list of flagged projects spans statuses
 // (status = null), so it shows each one's status instead of who's assigned.
-function StatusDrillDown({ status, title, items, now, showLocation, adminUrl, action }: {
-  status: string | null; title?: string; items: StatusItem[]; now: number; showLocation: boolean; adminUrl: string; action?: RowAction;
+function StatusDrillDown({ status, title, items, now, showLocation, adminUrl, actions, saving }: {
+  status: string | null; title?: string; items: StatusItem[]; now: number; showLocation: boolean; adminUrl: string;
+  actions?: RowAction[]; saving?: ReadonlySet<string>; // uuids being saved
 }) {
   const [staff, setStaff]           = useState<Record<string, string> | null>(items.length && status ? null : {});
   const [staffError, setStaffError] = useState(false);
@@ -442,7 +441,7 @@ function StatusDrillDown({ status, title, items, now, showLocation, adminUrl, ac
                 {th('eventDate', 'Event date')}
                 <th className="px-3 py-2 text-left font-medium">In status since</th>
                 {th('days', 'Days in status')}
-                {action && <th className="px-3 py-2"><span className="sr-only">Action</span></th>}
+                {actions && <th className="px-3 py-2"><span className="sr-only">Action</span></th>}
               </tr>
             </thead>
             <tbody>
@@ -462,23 +461,25 @@ function StatusDrillDown({ status, title, items, now, showLocation, adminUrl, ac
                     {!r.since ? '—' : r.sinceIsAtLeast ? `before ${STATUS_LOG_START.slice(0, 10)}` : fmtDay(r.since)}
                   </td>
                   <td className="px-3 py-1.5 font-semibold text-slate-800 tabular-nums">{fmtWhole(r.days, r.sinceIsAtLeast)}</td>
-                  {action && (
+                  {actions && (
                     <td className="px-3 py-1.5 text-right whitespace-nowrap">
-                      {r.cleared && r.flag && (
+                      {r.decision && (
                         <span className="mr-2 text-slate-400">
-                          {FLAGS[r.flag].label} · cleared{r.cleared.by ? ` by ${r.cleared.by}` : ''} {fmtDay(r.cleared.at)}
+                          {r.decision.verdict === 'fine' ? 'Fine' : 'Excluded'}{r.decision.by ? ` by ${r.decision.by}` : ''} {fmtDay(r.decision.at)}
+                          {r.flag ? ` · ${FLAGS[r.flag].label}` : ''}
                         </span>
                       )}
-                      {r.uuid && (
+                      {r.uuid && actions.map(a => (
                         <button
-                          onClick={() => action.run(r)}
-                          disabled={action.saving.has(r.uuid)}
-                          aria-label={`${action.label}: ${r.num}`}
-                          className="rounded-md border border-slate-200 bg-white px-2 py-1 text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                          key={a.label}
+                          onClick={() => a.run(r)}
+                          disabled={saving?.has(r.uuid as string)}
+                          aria-label={`${a.label}: ${r.num}`}
+                          className="ml-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-slate-700 hover:bg-slate-50 disabled:opacity-50"
                         >
-                          {action.saving.has(r.uuid) ? 'Saving…' : action.label}
+                          {a.label}
                         </button>
-                      )}
+                      ))}
                     </td>
                   )}
                 </tr>
