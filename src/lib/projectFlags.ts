@@ -53,6 +53,7 @@ export interface FlagInput {
   productTitle: string;
   variantTitle: string;
   since:        string | null; // when it entered its status
+  sinceIsAtLeast: boolean;     // it entered some time before `since`
 }
 
 /** The Shopify order for a project; order names repeat, so take the closest by date. */
@@ -90,7 +91,9 @@ export function flagProject(p: FlagInput, orders: ShopifyOrderFacts[] | undefine
     }
     const shippedAt = Math.max(...lines.map(l => (l.shippedAt ? Date.parse(l.shippedAt) : 0)));
     if (lines.length > 0 && unshipped === 0 && shippedAt - Date.parse(order.createdAt) >= REAL_SHIPMENT_DAYS * DAY_MS) {
-      return since !== null && since <= shippedAt + SHIPMENT_GRACE_DAYS * DAY_MS ? 'shipped' : 'shippedActive';
+      // A minimum date isn't a move: the project has sat still since before it.
+      const still = since !== null && (p.sinceIsAtLeast || since <= shippedAt + SHIPMENT_GRACE_DAYS * DAY_MS);
+      return still ? 'shipped' : 'shippedActive';
     }
     if (order.staffEmail) return 'staff';
     if (order.archived && unshipped > 0) return 'archived';

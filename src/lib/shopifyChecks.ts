@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase';
+import { retryDropped } from '@/lib/retryDropped';
 import { shopifyGraphql } from '@/lib/shopifyGraphql';
 import { scanActiveProjects } from '@/lib/previewProjects';
 import type { ShopifyOrderFacts } from '@/lib/projectFlags';
@@ -77,9 +78,12 @@ export async function syncShopifyChecks(budgetMs: number): Promise<{ orders: num
 
   const lastChecked = new Map<string, string>();
   for (let from = 0; ; from += 1000) {
-    const { data, error } = await supabase.from('pf_shopify_order_checks')
-      .select('order_number, checked_at').order('order_number').range(from, from + 999);
-    if (error) throw error;
+    const data = await retryDropped(async () => {
+      const { data, error } = await supabase.from('pf_shopify_order_checks')
+        .select('order_number, checked_at').order('order_number').range(from, from + 999);
+      if (error) throw error;
+      return data;
+    });
     (data ?? []).forEach(r => lastChecked.set(r.order_number, r.checked_at));
     if (!data || data.length < 1000) break;
   }
@@ -101,9 +105,11 @@ export async function syncShopifyChecks(budgetMs: number): Promise<{ orders: num
         continue;
       }
       const checkedAt = new Date().toISOString();
-      const { error } = await supabase.from('pf_shopify_order_checks')
-        .upsert([...found].map(([order_number, orders]) => ({ order_number, orders, checked_at: checkedAt })), { onConflict: 'order_number' });
-      if (error) throw error;
+      const rows = [...found].map(([order_number, orders]) => ({ order_number, orders, checked_at: checkedAt }));
+      await retryDropped(async () => {
+        const { error } = await supabase.from('pf_shopify_order_checks').upsert(rows, { onConflict: 'order_number' });
+        if (error) throw error;
+      });
       checked += batch.length;
     }
   }

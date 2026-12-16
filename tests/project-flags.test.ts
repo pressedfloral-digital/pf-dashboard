@@ -5,7 +5,7 @@ import { closestOrder, flagProject, type FlagInput, type ShopifyOrderFacts } fro
 const now = Date.parse('2026-12-16T00:00:00Z');
 const project = (o: Partial<FlagInput> = {}): FlagInput => ({
   notAProject: false, orderedAt: '2026-06-01T00:00:00Z', variantId: '1', productTitle: 'Pressed Frame', variantTitle: '16x20',
-  since: '2026-12-10T00:00:00Z', ...o,
+  since: '2026-12-10T00:00:00Z', sinceIsAtLeast: false, ...o,
 });
 const line = { variantId: '1', title: 'Pressed Frame', variant: '16x20', quantity: 1, unshipped: 1, shippedAt: null as string | null };
 const order = (o: Partial<ShopifyOrderFacts> = {}): ShopifyOrderFacts => ({
@@ -36,6 +36,9 @@ test('shipped needs a real shipment with no movement since', () => {
   const shipped = (shippedAt: string) => [order({ lines: [{ ...line, unshipped: 0, shippedAt }] })];
   assert.equal(flagProject(project({ since: OLD }), shipped('2026-10-25T00:00:00Z'), now), 'shipped');
   assert.equal(flagProject(project({ since: '2026-12-10T00:00:00Z' }), shipped('2026-10-25T00:00:00Z'), now), 'shippedActive');
+  // Shipped before the status log begins and never moved since it did.
+  const old = [order({ createdAt: '2025-03-01T00:00:00Z', lines: [{ ...line, unshipped: 0, shippedAt: '2025-08-01T00:00:00Z' }] })];
+  assert.equal(flagProject(project({ orderedAt: '2025-03-01T00:00:00Z', since: '2026-01-01T00:00:00Z', sinceIsAtLeast: true }), old, now), 'shipped');
   // Fulfilled at checkout (in-person sale): not a shipment.
   assert.equal(flagProject(project(), shipped('2026-06-01T00:05:00Z'), now), null);
 });

@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { requirePreviewAccess } from '@/lib/previewAccess';
 import { supabase } from '@/lib/supabase';
 import { errorMessage } from '@/lib/errorMessage';
+import { retryDropped } from '@/lib/retryDropped';
 import { isNonDesignProduct } from '@/lib/designInventory';
 import { scanActiveProjects } from '@/lib/previewProjects';
 import { closestOrder, flagProject } from '@/lib/projectFlags';
@@ -32,16 +33,16 @@ export async function GET() {
     let usual: UsualTime[] = [];
     let statusLogError: string | null = null;
     try {
-      log = await loadStatusLog(projects.flatMap(p => p.report.orderProductUuid ?? []));
+      log = await retryDropped(() => loadStatusLog(projects.flatMap(p => p.report.orderProductUuid ?? [])));
       // Part of the log would give a misleading "usual" time.
-      if (log.caughtUp) usual = await loadUsualTimes();
+      if (log.caughtUp) usual = await retryDropped(loadUsualTimes);
     } catch (e) {
       statusLogError = errorMessage(e);
     }
     let checks: ShopifyChecks = { checkedAt: null, orders: {} };
     let shopifyError: string | null = null;
     try {
-      checks = await loadShopifyChecks([...new Set(projects.map(p => p.num))]);
+      checks = await retryDropped(() => loadShopifyChecks([...new Set(projects.map(p => p.num))]));
     } catch (e) {
       shopifyError = errorMessage(e);
     }
@@ -67,18 +68,21 @@ export async function GET() {
           variantId:    String(r.variantId ?? ''),
           productTitle: r.productTitle ?? '',
           variantTitle: r.variantTitle ?? '',
-          since:        entered.since,
+          ...entered,
         }, orders, now),
         shopifyId: orders ? closestOrder(orders, r.originalOrderDate ?? '')?.id ?? null : null,
       };
     });
 
-    const { data: profiles, error } = await supabase
-      .from('user_profiles')
-      .select('clerk_user_id, full_name, role, location, department')
-      .in('role', ['manager', 'general_manager'])
-      .order('full_name');
-    if (error) throw error;
+    const profiles = await retryDropped(async () => {
+      const { data, error } = await supabase
+        .from('user_profiles')
+        .select('clerk_user_id, full_name, role, location, department')
+        .in('role', ['manager', 'general_manager'])
+        .order('full_name');
+      if (error) throw error;
+      return data;
+    });
 
     const managers: ManagerOption[] = (profiles ?? []).map(p => ({
       id:   p.clerk_user_id as string,
