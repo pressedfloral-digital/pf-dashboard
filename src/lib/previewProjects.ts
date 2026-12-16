@@ -1,6 +1,6 @@
 import { pfGetReport, fmtDate } from '@/lib/pf-api';
 import { weeklyReportLineKeyer } from '@/lib/weeklyReportLineKey';
-import { isTestOrderName } from '@/lib/testOrders';
+import { isPreviewTestOrderName } from '@/lib/testOrders';
 import { OWNED_STATUSES } from '@/lib/statusOwnership';
 
 // Every project in a department-owned status, from the PF API's order
@@ -53,7 +53,7 @@ export async function scanActiveProjects(budgetMs: number): Promise<{
     if (!rows) { failedMonths.push(fmtDate(first).slice(0, 7)); continue; }
     for (const r of rows) {
       if (!r.status || !OWNED_STATUSES.has(r.status)) continue;
-      if (isTestOrderName(r.orderName)) { testOrdersHidden++; continue; }
+      if (isPreviewTestOrderName(r.orderName)) { testOrdersHidden++; continue; }
       const num = String(r.orderNumber ?? r.shopifyOrderNumber ?? '');
       if (!num) continue;
       const key = lineKey(num, r);

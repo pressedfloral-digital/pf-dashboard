@@ -104,3 +104,19 @@ export function flagProject(p: FlagInput, orders: ShopifyOrderFacts[] | undefine
   if (days !== null && days >= 90) return 'stale90';
   return null;
 }
+
+// ── Reviews ──────────────────────────────────────────────────────────────────
+
+/** Someone marked a project in "Needs review" as fine. */
+export interface Review { flag: string; status: string; by: string | null; at: string }
+
+export interface Cleared { by: string | null; at: string }
+
+/**
+ * A review still counts only while the project is flagged for the same reason
+ * in the same status. A new reason (say, a refund) needs a fresh look.
+ */
+export function clearedBy(review: Review | undefined, flag: FlagKey | null, status: string): Cleared | null {
+  if (!review || !flag || FLAGS[flag].action !== 'review') return null;
+  return review.flag === flag && review.status === status ? { by: review.by, at: review.at } : null;
+}

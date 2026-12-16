@@ -5,7 +5,8 @@ import { errorMessage } from '@/lib/errorMessage';
 import { retryDropped } from '@/lib/retryDropped';
 import { isNonDesignProduct } from '@/lib/designInventory';
 import { scanActiveProjects } from '@/lib/previewProjects';
-import { closestOrder, flagProject } from '@/lib/projectFlags';
+import { clearedBy, closestOrder, flagProject, type Review } from '@/lib/projectFlags';
+import { loadReviews } from '@/lib/projectReviews';
 import { loadShopifyChecks, type ShopifyChecks } from '@/lib/shopifyChecks';
 import { loadStatusLog, loadUsualTimes } from '@/lib/statusChanges';
 import { enteredStatus, scopeForProfile, type OwnershipScope, type StatusItem, type StatusLog, type UsualTime } from '@/lib/statusOwnership';
@@ -47,10 +48,26 @@ export async function GET() {
       shopifyError = errorMessage(e);
     }
 
+    let reviews = new Map<string, Review>();
+    let reviewsError: string | null = null;
+    try {
+      reviews = await retryDropped(loadReviews);
+    } catch (e) {
+      reviewsError = errorMessage(e);
+    }
+
     const now = Date.now();
     const items: StatusItem[] = projects.map(({ key, num, status, report: r }) => {
       const entered = enteredStatus({ orderProductUuid: r.orderProductUuid, status, orderedAt: r.originalOrderDate }, log);
       const orders = checks.orders[num];
+      const flag = flagProject({
+        notAProject:  isNonDesignProduct(r.productTitle ?? ''),
+        orderedAt:    r.originalOrderDate ?? '',
+        variantId:    String(r.variantId ?? ''),
+        productTitle: r.productTitle ?? '',
+        variantTitle: r.variantTitle ?? '',
+        ...entered,
+      }, orders, now);
       return {
         key,
         num,
@@ -62,14 +79,9 @@ export async function GET() {
         eventDate: r.eventDate?.split('T')[0] ?? '',
         ...entered,
         product:   r.productTitle ?? '',
-        flag: flagProject({
-          notAProject:  isNonDesignProduct(r.productTitle ?? ''),
-          orderedAt:    r.originalOrderDate ?? '',
-          variantId:    String(r.variantId ?? ''),
-          productTitle: r.productTitle ?? '',
-          variantTitle: r.variantTitle ?? '',
-          ...entered,
-        }, orders, now),
+        flag,
+        cleared:   clearedBy(r.orderProductUuid ? reviews.get(r.orderProductUuid) : undefined, flag, status),
+        uuid:      r.orderProductUuid ?? null,
         shopifyId: orders ? closestOrder(orders, r.originalOrderDate ?? '')?.id ?? null : null,
       };
     });
@@ -92,7 +104,7 @@ export async function GET() {
     }));
 
     return NextResponse.json({
-      items, managers, failedMonths, testOrdersHidden, usual, statusLogError, shopifyError,
+      items, managers, failedMonths, testOrdersHidden, usual, statusLogError, shopifyError, reviewsError,
       statusLog: { syncedThrough: log.syncedThrough, caughtUp: log.caughtUp },
       shopify: {
         checkedAt: checks.checkedAt,

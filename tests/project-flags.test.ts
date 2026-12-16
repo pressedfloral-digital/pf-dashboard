@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { closestOrder, flagProject, type FlagInput, type ShopifyOrderFacts } from '../src/lib/projectFlags.ts';
+import { clearedBy, closestOrder, flagProject, type FlagInput, type ShopifyOrderFacts } from '../src/lib/projectFlags.ts';
 
 const now = Date.parse('2026-12-16T00:00:00Z');
 const project = (o: Partial<FlagInput> = {}): FlagInput => ({
@@ -58,4 +58,15 @@ test('an order not checked yet is never called missing', () => {
 test('a reused order number takes the order closest in date', () => {
   const a = order({ id: 'a', createdAt: '2022-01-01T00:00:00Z' }), b = order({ id: 'b' });
   assert.equal(closestOrder([a, b], '2026-06-02T00:00:00Z')?.id, 'b');
+});
+
+test('a review holds only for the same reason and status', () => {
+  const review = { flag: 'stale90', status: 'readyToFrame', by: 'Sam', at: '2026-12-16T00:00:00Z' };
+  assert.deepEqual(clearedBy(review, 'stale90', 'readyToFrame'), { by: 'Sam', at: '2026-12-16T00:00:00Z' });
+  assert.equal(clearedBy(review, 'refundedActive', 'readyToFrame'), null);
+  assert.equal(clearedBy(review, 'stale90', 'frameCompleted'), null);
+  assert.equal(clearedBy(review, null, 'readyToFrame'), null);
+  assert.equal(clearedBy(undefined, 'stale90', 'readyToFrame'), null);
+  // Clearly-not-work projects can't be cleared back into the counts.
+  assert.equal(clearedBy({ ...review, flag: 'refunded' }, 'refunded', 'readyToFrame'), null);
 });
