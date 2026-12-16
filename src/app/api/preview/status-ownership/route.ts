@@ -5,7 +5,8 @@ import { supabase } from '@/lib/supabase';
 import { errorMessage } from '@/lib/errorMessage';
 import { weeklyReportLineKeyer } from '@/lib/weeklyReportLineKey';
 import { isTestOrderName } from '@/lib/testOrders';
-import { OWNED_STATUSES, scopeForProfile, type OwnershipScope, type StatusItem } from '@/lib/statusOwnership';
+import { loadStatusLog, loadUsualTimes } from '@/lib/statusChanges';
+import { OWNED_STATUSES, enteredStatus, scopeForProfile, type OwnershipScope, type StatusItem, type StatusLog, type UsualTime } from '@/lib/statusOwnership';
 
 export const maxDuration = 120;
 
@@ -17,7 +18,6 @@ interface WeeklyReportItem {
   status?: string;
   location?: string;
   originalOrderDate?: string;
-  orderDateUpdated?: string | null;
   variantTitle?: string;
   eventDate?: string;
 }
@@ -44,7 +44,7 @@ export async function GET() {
     const started = Date.now();
     const today = new Date();
     const lineKey = weeklyReportLineKeyer();
-    const items: StatusItem[] = [];
+    const found: { item: Omit<StatusItem, 'since' | 'sinceIsAtLeast'>; orderProductUuid?: string; orderedAt?: string }[] = [];
     let testOrdersHidden = 0; // order products screened out as test orders
     const failedMonths: string[] = []; // 'YYYY-MM', newest first
 
@@ -63,7 +63,7 @@ export async function GET() {
         if (!num) continue;
         const key = lineKey(num, r);
         if (key === null) continue;
-        items.push({
+        found.push({ orderProductUuid: r.orderProductUuid, orderedAt: r.originalOrderDate, item: {
           key,
           num,
           name:      r.orderName ?? '',
@@ -72,11 +72,25 @@ export async function GET() {
           location:  r.location ?? '',
           orderDate: r.originalOrderDate?.split('T')[0] ?? '',
           eventDate: r.eventDate?.split('T')[0] ?? '',
-          since:     r.orderDateUpdated ?? r.originalOrderDate ?? null,
-          sinceIsOrderDate: !r.orderDateUpdated,
-        });
+        } });
       }
     }
+
+    // Counts and lists still work without the status log; only days are lost.
+    let log: StatusLog = { syncedThrough: null, caughtUp: false, latest: {} };
+    let usual: UsualTime[] = [];
+    let statusLogError: string | null = null;
+    try {
+      log = await loadStatusLog(found.flatMap(f => f.orderProductUuid ?? []));
+      // Part of the log would give a misleading "usual" time.
+      if (log.caughtUp) usual = await loadUsualTimes();
+    } catch (e) {
+      statusLogError = errorMessage(e);
+    }
+    const items: StatusItem[] = found.map(f => ({
+      ...f.item,
+      ...enteredStatus({ orderProductUuid: f.orderProductUuid, status: f.item.status, orderedAt: f.orderedAt }, log),
+    }));
 
     const { data: profiles, error } = await supabase
       .from('user_profiles')
@@ -92,7 +106,11 @@ export async function GET() {
       ...scopeForProfile({ role: p.role, location: p.location, department: p.department }),
     }));
 
-    return NextResponse.json({ items, managers, failedMonths, testOrdersHidden, generatedAt: new Date().toISOString() });
+    return NextResponse.json({
+      items, managers, failedMonths, testOrdersHidden, usual, statusLogError,
+      statusLog: { syncedThrough: log.syncedThrough, caughtUp: log.caughtUp },
+      generatedAt: new Date().toISOString(),
+    });
   } catch (e) {
     return NextResponse.json({ error: `Couldn't load statuses: ${errorMessage(e)}` }, { status: 500 });
   }

@@ -49,7 +49,7 @@ export const DASHBOARD_HELP = {
   },
   'tab.preview': {
     what:   'Status Ownership (in progress): each manager\'s statuses, how long projects have waited in each, and the projects in a status. Visible only to accounts on the preview allowlist.',
-    source: 'PF API weekly order reports (current status and last-updated date); managers from Team Access profiles. Access: PREVIEW_VIEW_USER_IDS (Clerk user IDs).',
+    source: 'PF API weekly order reports (current status) and status change log (when each project entered its status, copied every 30 minutes); managers from Team Access profiles. Access: PREVIEW_VIEW_USER_IDS (Clerk user IDs).',
   },
 
   // ── Department Dashboard ───────────────────────────────────────────────────
