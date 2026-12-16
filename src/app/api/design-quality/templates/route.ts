@@ -1,8 +1,6 @@
 import { NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
-import { requireGrader } from '@/lib/designQuality';
-
-const BUCKET = 'design-templates';
+import { requireGrader, TEMPLATE_BUCKET as BUCKET } from '@/lib/designQuality';
 
 // GET /api/design-quality/templates
 // The design templates a grader can lay over a photo. They're image files in a

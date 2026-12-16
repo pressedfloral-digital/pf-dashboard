@@ -1,19 +1,29 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
-import { requireGrader, eligibleFrames, fillPieces, isGraded, type DesignerRow, type PieceRow, errorMessage } from '@/lib/designQuality';
+import { requireGrader, requirePieceViewer, TEMPLATE_BUCKET, eligibleFrames, fillPieces, isGraded, type DesignerRow, type PieceRow, errorMessage } from '@/lib/designQuality';
 import { RUBRIC_KEYS, isValidScore } from '@/lib/designQualityRubric';
 import { cleanMarkup } from '@/lib/designQualityMarkup';
 
 const KEYS = new Set(RUBRIC_KEYS);
 
-// GET /api/design-quality/pieces/:id — the saved annotated version, for Results.
+// GET /api/design-quality/pieces/:id
+// The saved annotated version, for Results and for the designer's own My
+// Quality tab, with a link to the one template it uses.
 export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const grader = await requireGrader();
-  if (grader instanceof NextResponse) return grader;
+  const id = Number((await ctx.params).id);
+  if (!Number.isInteger(id)) return NextResponse.json({ error: 'Bad id' }, { status: 400 });
+  const refused = await requirePieceViewer(id);
+  if (refused) return refused;
   try {
-    const piece = await loadPiece(Number((await ctx.params).id));
+    const piece = await loadPiece(id);
     if (!piece) return NextResponse.json({ error: 'Not found' }, { status: 404 });
-    return NextResponse.json({ annotated: piece.markup?.saved ?? null });
+    const annotated = piece.markup?.saved ?? null;
+    let templateUrl: string | null = null;
+    if (annotated?.template) {
+      const { data } = await supabase.storage.from(TEMPLATE_BUCKET).createSignedUrl(annotated.template.file, 12 * 3600);
+      templateUrl = data?.signedUrl ?? null;
+    }
+    return NextResponse.json({ annotated, templateUrl });
   } catch (e) {
     return NextResponse.json({ error: errorMessage(e) }, { status: 500 });
   }
