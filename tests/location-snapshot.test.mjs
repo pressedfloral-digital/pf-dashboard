@@ -36,7 +36,7 @@ registerHooks({
 });
 
 let frame;
-function useState(initial) {
+function state(initial) {
   const index = frame.index++;
   if (!(index in frame.slots)) {
     const slot = { value: typeof initial === 'function' ? initial() : initial };
@@ -46,7 +46,7 @@ function useState(initial) {
   const slot = frame.slots[index];
   return [slot.value, slot.set];
 }
-function useMemo(compute, deps) {
+function memo(compute, deps) {
   const index = frame.index++;
   const previous = frame.slots[index];
   if (previous && deps.every((dep, index) => Object.is(dep, previous.deps[index]))) return previous.value;
@@ -54,13 +54,13 @@ function useMemo(compute, deps) {
   frame.slots[index] = { value, deps };
   return value;
 }
-function useEffect(setup, deps) {
-  useMemo(() => frame.effects.push(setup), deps);
+function effect(setup, deps) {
+  memo(() => frame.effects.push(setup), deps);
 }
 globalThis.locationTestHooks = {
-  useState, useMemo, useEffect, useLayoutEffect: useEffect,
-  useRef: initial => useState(() => ({ current: initial }))[0],
-  useCallback: (callback, deps) => useMemo(() => callback, deps),
+  useState: state, useMemo: memo, useEffect: effect, useLayoutEffect: effect,
+  useRef: initial => state(() => ({ current: initial }))[0],
+  useCallback: (callback, deps) => memo(() => callback, deps),
 };
 
 const { DashboardClient } = await import('../src/components/dashboard/DashboardClient.tsx');
