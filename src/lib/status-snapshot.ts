@@ -5,7 +5,7 @@ interface WeeklyReportItem {
   orderNumber?:        string | number | null;
   shopifyOrderNumber?: string | number | null;
   variantTitle?:       string | null;
-  status?:             string | null;
+  status:              string;
   location?:           string | null;
   orderDateUpdated?:   string | null;
   uuid?:               string | null;
@@ -16,8 +16,11 @@ function isWeeklyReportItem(value: unknown): value is WeeklyReportItem {
 
   const { orderNumber, shopifyOrderNumber, variantTitle, status, location, orderDateUpdated, uuid } =
     value as Record<string, unknown>;
+  // Skipping even one unidentifiable row could mark its saved history as stale.
+  const number = orderNumber ?? shopifyOrderNumber;
+  if (typeof status !== 'string' || !status.trim() || !String(number ?? '').trim()) return false;
   return [orderNumber, shopifyOrderNumber].every(num => num == null || typeof num === 'string' || typeof num === 'number')
-    && [variantTitle, status, location, uuid].every(field => field == null || typeof field === 'string')
+    && [variantTitle, location, uuid].every(field => field == null || typeof field === 'string')
     && (orderDateUpdated == null || (typeof orderDateUpdated === 'string' && Number.isFinite(Date.parse(orderDateUpdated))));
 }
 
@@ -50,9 +53,7 @@ export async function runStatusSnapshot(): Promise<{
       if (!Array.isArray(items) || !items.every(isWeeklyReportItem)) return incomplete;
 
       items.forEach(item => {
-        if (!item.status) return;
-        const num = String(item.orderNumber ?? item.shopifyOrderNumber ?? '');
-        if (!num) return;
+        const num = String(item.orderNumber ?? item.shopifyOrderNumber);
 
         // Build a unique key per order product.
         // If UUID is available, use it (handles identical variants correctly).

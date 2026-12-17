@@ -71,6 +71,10 @@ for (const [label, failedIndex, response, maxAttempts = 1] of [
   ['a report body is missing', 2, () => new Response(null, { status: 204 })],
   ['a report is not an array', 5, () => Response.json({ items: [] })],
   ['a report contains a malformed row', 6, () => Response.json([firstItem, null])],
+  ['a row has no status', 9, () => Response.json([{ orderNumber: 44 }])],
+  ['a row has a blank status', 10, () => Response.json([{ ...firstItem, status: ' ' }])],
+  ['a row has no order number', 11, () => Response.json([{ status: 'Design' }])],
+  ['a row has a blank order number', 6, () => Response.json([{ orderNumber: ' ', status: 'Design' }])],
   ['a report contains a malformed status', 7, () => Response.json([{ ...firstItem, status: {} }])],
   ['a report contains a malformed timestamp', 8, () => Response.json([{ ...firstItem, orderDateUpdated: 'invalid' }])],
 ]) {
@@ -100,7 +104,7 @@ test('snapshot reads all 12 reports serially before reconciling history', async 
   const secondItem = { ...firstItem, uuid: 'line-c', location: null, orderDateUpdated: null };
   const fallback = { shopifyOrderNumber: '43', variantTitle: 'Frame', status: 'Design' };
   const state = setUp(t, month => {
-    if (month === months[0]) return Response.json([firstItem, secondItem, fallback, fallback, { orderNumber: 44 }]);
+    if (month === months[0]) return Response.json([firstItem, secondItem, fallback, fallback]);
     if (month === months[11]) return Response.json([lastItem, { ...firstItem, location: 'Georgia' }]);
     return Response.json([]);
   });
