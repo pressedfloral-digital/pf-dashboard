@@ -1,14 +1,24 @@
-import { pfGetAll, fmtDate } from '@/lib/pf-api';
+import { pfGet, fmtDate } from '@/lib/pf-api';
 import { supabase } from '@/lib/supabase';
 
 interface WeeklyReportItem {
-  orderNumber?:        string | number;
-  shopifyOrderNumber?: string | number;
-  variantTitle?:       string;
-  status?:             string;
-  location?:           string;
+  orderNumber?:        string | number | null;
+  shopifyOrderNumber?: string | number | null;
+  variantTitle?:       string | null;
+  status?:             string | null;
+  location?:           string | null;
   orderDateUpdated?:   string | null;
-  uuid?:               string;
+  uuid?:               string | null;
+}
+
+function isWeeklyReportItem(value: unknown): value is WeeklyReportItem {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+
+  const { orderNumber, shopifyOrderNumber, variantTitle, status, location, orderDateUpdated, uuid } =
+    value as Record<string, unknown>;
+  return [orderNumber, shopifyOrderNumber].every(num => num == null || typeof num === 'string' || typeof num === 'number')
+    && [variantTitle, status, location, uuid].every(field => field == null || typeof field === 'string')
+    && (orderDateUpdated == null || (typeof orderDateUpdated === 'string' && Number.isFinite(Date.parse(orderDateUpdated))));
 }
 
 export async function runStatusSnapshot(): Promise<{
@@ -32,10 +42,13 @@ export async function runStatusSnapshot(): Promise<{
     status: string; location: string; entered_at: string; staff_name: string | null;
   }[] = [];
 
-  for (let i = 0; i < paths.length; i += 6) {
-    const results = await pfGetAll<WeeklyReportItem[]>(paths.slice(i, i + 6));
-    results.forEach(items => {
-      if (!items) return;
+  // Reconcile saved history only after every monthly report has been read successfully.
+  const incomplete = { scanned: 0, inserted: 0, deleted: 0, error: 'Status snapshot could not load a complete monthly report.' };
+  for (const path of paths) {
+    try {
+      const items = await pfGet<unknown>(path);
+      if (!Array.isArray(items) || !items.every(isWeeklyReportItem)) return incomplete;
+
       items.forEach(item => {
         if (!item.status) return;
         const num = String(item.orderNumber ?? item.shopifyOrderNumber ?? '');
@@ -71,7 +84,9 @@ export async function runStatusSnapshot(): Promise<{
           staff_name:        null,
         });
       });
-    });
+    } catch {
+      return incomplete;
+    }
   }
 
   if (!records.length) return { scanned: 0, inserted: 0, deleted: 0 };
