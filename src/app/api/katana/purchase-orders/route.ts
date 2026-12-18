@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { revalidateTag } from 'next/cache';
-import { auth, currentUser } from '@clerk/nextjs/server';
+import { auth } from '@clerk/nextjs/server';
 import { supabase } from '@/lib/supabase';
 import { loadKatana, nextPurchaseOrderNumber, createPurchaseOrder, KATANA_STOCK_TAG, type NewPurchaseOrderRow } from '@/lib/katana';
 
@@ -62,15 +62,13 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    const user = await currentUser();
-    const who = user?.fullName || user?.primaryEmailAddress?.emailAddress || 'dashboard user';
     const n = await nextPurchaseOrderNumber();
     const po = await createPurchaseOrder({
       order_no: `PO-${n} ${supplier.name} ${location}`,
       supplier_id: supplier.id,
       location_id: k.locationId,
       expected_arrival_date: arrival,
-      additional_info: `Created from the Department Dashboard Inventory tab by ${who} on ${new Date().toISOString().slice(0, 10)}. Needed by the week of ${body.needBy}.`,
+      // No additional_info: dashboard POs leave Katana's "Additional info" blank.
       purchase_order_rows: poRows,
     });
 
