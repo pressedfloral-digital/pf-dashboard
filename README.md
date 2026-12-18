@@ -34,3 +34,26 @@ You can check out [the Next.js GitHub repository](https://github.com/vercel/next
 The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
 
 Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+
+## Customer turnaround integration
+
+`GET /api/internal/customer-turnaround` accepts
+`location` (`Utah` or `Georgia`), `intakeMonday` (`YYYY-MM-DD`) and
+`lineItemId` (decimal Shopify line item ID). The
+[Pressed Floral API](https://github.com/pressedfloral-digital/pressed-floral-api-master)
+authenticates the customer, verifies item ownership and resolves the studio
+and intake cohort before calling this route.
+
+The route reads the newest sent Bloom Update for that studio and requires an
+exact match for the requested Monday. It adds the published week offset to the
+Monday of the sent week in the studio's timezone and returns only
+`estimatedDesignDate` (a Monday in `YYYY-MM-DD` format) and `updateSentAt`
+(a timestamp with timezone). It returns 204 for absent or ambiguous matches
+and lines switched to bloom stock, and 503 if a required lookup fails.
+
+Deploy Ops first and set the server-only `CUSTOMER_TURNAROUND_READ_SECRET`.
+Requests use `Authorization: Bearer <secret>`. Without the configured secret,
+Ops returns 204 and skips storage reads. After the route is available, set
+`CustomerTurnaround__OpsBaseUrl` to the Ops HTTPS origin and
+`CustomerTurnaround__ReadSecret` to the same secret in the Pressed Floral API.
+The API integration stays disabled if either API setting is unset.
