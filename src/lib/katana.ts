@@ -182,7 +182,7 @@ export interface NewPurchaseOrder {
   supplier_id:           number;
   location_id:           number;
   expected_arrival_date: string;
-  additional_info:       string;
+  additional_info?:      string;   // omitted = left blank in Katana
   purchase_order_rows:   NewPurchaseOrderRow[];
 }
 
