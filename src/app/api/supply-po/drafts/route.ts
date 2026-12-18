@@ -100,8 +100,8 @@ export async function POST(req: NextRequest) {
         group: g.key, label: g.label, estTotal: ls.reduce((t, l) => t + Number(l.qty) * (Number(l.unit) || 0), 0),
         payload: {
           supplierName: g.supplier, supplier_id: supplierId, location_id: k.locationId, expected_arrival_date: arrival,
-          additional_info: `DRAFT from the Department Dashboard Supply PO Builder, ${g.label}, cycle PO date ${body.poDate} `
-            + `(cycle target $${Math.round(cycleTarget).toLocaleString()}). Built by ${who} on ${new Date().toISOString().slice(0, 10)}. Review before sending.`,
+          // No additional_info: Supply PO Drafts leave Katana's "Additional
+          // info" blank. Who built it and when is in the PO history.
           purchase_order_rows: rows,
         },
       });

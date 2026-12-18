@@ -32,7 +32,7 @@ interface Build {
   asOf: { katana: Record<Location, string>; queue: Record<Location, string>; plan: { fileName: string; uploadedAt: string } | null };
   warnings: string[];
 }
-interface DryRunPo { group: string; label: string; estTotal: number; katanaTotal: number; payload: { supplier_id: number; location_id: number; expected_arrival_date: string; additional_info: string; status: string; purchase_order_rows: { variant_id: number; quantity: number; price_per_unit: number; purchase_uom?: string }[] } }
+interface DryRunPo { group: string; label: string; estTotal: number; katanaTotal: number; payload: { supplier_id: number; location_id: number; expected_arrival_date: string; status: string; purchase_order_rows: { variant_id: number; quantity: number; price_per_unit: number; purchase_uom?: string }[] } }
 
 // ── Formatting ───────────────────────────────────────────────────────────────
 
