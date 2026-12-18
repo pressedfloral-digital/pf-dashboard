@@ -1,37 +1,10 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useMemo } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { HelpTip } from './HelpTip';
 import { statusHelpKey, type HelpKey } from './dashboardHelp';
-
-interface UuidOrderEntry {
-  uuid:      string;
-  orderNum:  string;
-  status:    string;
-  location:  string | null;
-  staffName: string | null;
-  orderDate: string | null;
-}
-
-interface UnsortedOrder {
-  orderNum:         string;
-  statuses:         string[];
-  assumedCancelled: boolean;
-}
-
-interface LocationData {
-  Utah:                 Record<string, number>;
-  Georgia:              Record<string, number>;
-  UtahOrders:           Record<string, UuidOrderEntry[]>;
-  GeorgiaOrders:        Record<string, UuidOrderEntry[]>;
-  unsortedOrders:       UnsortedOrder[];
-  totalUnsorted:        number;
-  genuinelyUnsorted:    number;
-  assumedCancelledCount: number;
-  pfTotal:              number;
-  lastSynced:           string;
-}
+import type { LocationSnapshot, UnsortedOrder, UuidOrderEntry } from './useLocationSnapshot';
 
 const STATUS_LABELS: Record<string, string> = {
   bouquetReceived:      'Bouquet Received',
@@ -321,10 +294,12 @@ function UnsortedPanel({ orders, genuinelyUnsorted, assumedCancelledCount }: {
   );
 }
 
-export function SortedLocationSection() {
-  const [data,         setData]         = useState<LocationData | null>(null);
-  const [loading,      setLoading]      = useState(true);
-  const [error,        setError]        = useState('');
+export function SortedLocationSection({ data, loading, error, load }: {
+  data: LocationSnapshot | null;
+  loading: boolean;
+  error: string;
+  load: () => Promise<void>;
+}) {
   const [syncing,      setSyncing]      = useState(false);
   const [syncMsg,      setSyncMsg]      = useState('');
   const [resolving,    setResolving]    = useState(false);
@@ -332,29 +307,14 @@ export function SortedLocationSection() {
   const [showUnsorted, setShowUnsorted] = useState(false);
   const [globalSearch, setGlobalSearch] = useState('');
 
-  async function load() {
-    setLoading(true);
-    setError('');
-    try {
-      const res  = await fetch('/api/location-counts');
-      const json = await res.json() as LocationData & { error?: string };
-      if (json.error) { setError(json.error); return; }
-      setData(json);
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setLoading(false);
-    }
-  }
-
   async function runSync() {
     setSyncing(true);
     setSyncMsg('Syncing UUIDs from PF API… this takes 2–3 minutes');
     try {
       const res  = await fetch('/api/cron/uuid-location-sync', { method: 'GET' });
       const json = await res.json() as { message?: string; error?: string; synced?: number };
-      if (json.error) {
-        setSyncMsg(`Sync failed: ${json.error}`);
+      if (!res.ok || json?.error || typeof json?.synced !== 'number') {
+        setSyncMsg(`Sync failed: ${json?.error ?? 'Unexpected response'}`);
       } else {
         setSyncMsg(json.message ?? `Synced ${json.synced} UUIDs`);
         await load();
@@ -372,8 +332,8 @@ export function SortedLocationSection() {
     try {
       const res  = await fetch('/api/admin/resolve-unassigned', { method: 'POST' });
       const json = await res.json() as { message?: string; error?: string; resolved?: number; stillUnresolved?: number };
-      if (json.error) {
-        setResolveMsg(`Failed: ${json.error}`);
+      if (!res.ok || json?.error || typeof json?.resolved !== 'number') {
+        setResolveMsg(`Failed: ${json?.error ?? 'Unexpected response'}`);
       } else {
         setResolveMsg(json.message ?? `Resolved ${json.resolved} orders`);
         await load();
@@ -384,8 +344,6 @@ export function SortedLocationSection() {
       setResolving(false);
     }
   }
-
-  useEffect(() => { void load(); }, []);
 
   const globalResults = useMemo(() => {
     const q = globalSearch.trim().toLowerCase();
@@ -540,9 +498,9 @@ export function SortedLocationSection() {
         </div>
       )}
 
-      {loading && <p className="text-sm text-slate-400 text-center py-6">Loading location data…</p>}
+      {loading && !data && <p className="text-sm text-slate-400 text-center py-6">Loading location data…</p>}
 
-      {!loading && data && (
+      {data && (
         <>
           {data.lastSynced === 'cache empty — run sync' && (
             <div className="rounded border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-700">
