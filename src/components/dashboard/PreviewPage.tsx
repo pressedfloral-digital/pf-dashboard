@@ -4,7 +4,7 @@ import {
   DEPARTMENTS, DEPT_STATUSES, STATUS_LABELS, STATUS_LOG_START, daysSince, inScope, summarize, usualDays,
   type Department, type OwnershipScope, type StatusItem, type UsualTime,
 } from '@/lib/statusOwnership';
-import { FLAGS, placement, type Decision, type FlagKey, type Verdict } from '@/lib/projectFlags';
+import { FLAGS, placement, shopifyCheckNotice, type Decision, type FlagKey, type Verdict } from '@/lib/projectFlags';
 
 // Status ownership (in-progress view, visible to general managers
 // and users on PREVIEW_VIEW_USER_IDS — see src/lib/previewAccess.ts).
@@ -129,6 +129,7 @@ export default function PreviewPage({ profile }: { profile: { clerk_user_id: str
   }, [manager, location]);
 
   const now = useMemo(() => (data ? new Date(data.generatedAt).getTime() : 0), [data]);
+  const shopifyNotice = data ? shopifyCheckNotice(data.shopify, now) : null;
   const inView = useMemo(() => (data?.items ?? []).filter(i => inScope(i, scope)), [data, scope]);
   const scoped = useMemo(() => inView.filter(i => placement(i.flag, i.decision) === 'counted'), [inView]);
   const review = useMemo(() => inView.filter(i => placement(i.flag, i.decision) === 'review'), [inView]);
@@ -224,10 +225,8 @@ export default function PreviewPage({ profile }: { profile: { clerk_user_id: str
 
           {data.shopifyError ? (
             <p className="text-xs text-red-600">The Shopify check didn&apos;t load, so cancelled and shipped projects may be included: {data.shopifyError}</p>
-          ) : data.shopify.unchecked > 0 && (
-            <p className="text-xs text-amber-700">
-              {data.shopify.unchecked} order{data.shopify.unchecked === 1 ? ' hasn’t' : 's haven’t'} been checked against Shopify yet. The check runs every 4 hours.
-            </p>
+          ) : shopifyNotice && (
+            <p className="text-xs text-amber-700">{shopifyNotice}</p>
           )}
 
           {data.reviewsError && (
