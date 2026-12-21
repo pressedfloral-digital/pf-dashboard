@@ -32,7 +32,8 @@ test('managers own their department at their location; GMs own all; admins both 
   assert.deepEqual(dm, { location: 'Georgia', departments: ['Design'] });
   assert.equal(inScope(item('readyToFrame', null, 'Georgia'), dm), true);
   assert.equal(inScope(item('readyToFrame', null, 'Utah'), dm), false);
-  assert.equal(inScope(item('glued', null, 'Georgia'), dm), false);
+  assert.equal(inScope(item('glued', null, 'Georgia'), dm), true);
+  assert.equal(inScope(item('readyToSeal', null, 'Georgia'), dm), false);
 
   const gm = scopeForProfile({ role: 'general_manager', location: 'Utah', department: null });
   assert.equal(gm.departments.length, 3);
@@ -46,7 +47,8 @@ test('staff comes from the department that owns the status', () => {
   const s = { assignedToUserFirstName: 'Des', preservationUserFirstName: 'Pres', fulfillmentUserFirstName: 'Ful', fulfillmentUserLastName: 'Fill' };
   assert.equal(staffForStatus(s, 'checkedOn'), 'Pres');
   assert.equal(staffForStatus(s, 'approved'), 'Des');
-  assert.equal(staffForStatus(s, 'glued'), 'Ful Fill');
+  assert.equal(staffForStatus(s, 'glued'), 'Des');
+  assert.equal(staffForStatus(s, 'readyToSeal'), 'Ful Fill');
 });
 
 test('enteredStatus uses the logged date and never guesses', () => {
