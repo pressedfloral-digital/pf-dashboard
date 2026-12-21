@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { closestOrder, decisionFor, flagProject, placement, type FlagInput, type Review, type ShopifyOrderFacts } from '../src/lib/projectFlags.ts';
+import { closestOrder, decisionFor, flagProject, placement, shopifyCheckNotice, type FlagInput, type Review, type ShopifyOrderFacts } from '../src/lib/projectFlags.ts';
 
 const now = Date.parse('2026-12-16T00:00:00Z');
 const project = (o: Partial<FlagInput> = {}): FlagInput => ({
@@ -85,4 +85,14 @@ test('placement: hidden beats any decision; otherwise the decision wins', () => 
   assert.equal(placement('stale90', { verdict: 'excluded', ...at }), 'excluded');
   assert.equal(placement(null, { verdict: 'excluded', ...at }), 'excluded');
   assert.equal(placement('refunded', { verdict: 'fine', ...at }), 'hidden');
+});
+
+test('the Shopify notice shows only when the check is overdue or far behind', () => {
+  const hoursAgo = (h: number) => new Date(now - h * 3_600_000).toISOString();
+  assert.equal(shopifyCheckNotice({ checkedAt: hoursAgo(3.5), unchecked: 6 }, now), null);
+  assert.equal(shopifyCheckNotice({ checkedAt: hoursAgo(1), unchecked: 100 }, now), null);
+  assert.match(shopifyCheckNotice({ checkedAt: hoursAgo(1), unchecked: 101 }, now) ?? '', /behind.*101 orders haven’t/);
+  assert.match(shopifyCheckNotice({ checkedAt: hoursAgo(7), unchecked: 1 }, now) ?? '', /overdue.*1 order hasn’t/);
+  assert.match(shopifyCheckNotice({ checkedAt: hoursAgo(7), unchecked: 0 }, now) ?? '', /overdue.*counted\.$/);
+  assert.match(shopifyCheckNotice({ checkedAt: null, unchecked: 5000 }, now) ?? '', /overdue/);
 });

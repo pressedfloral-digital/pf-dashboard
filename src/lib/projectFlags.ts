@@ -135,3 +135,20 @@ export function placement(flag: FlagKey | null, decision: Decision | null): Plac
   if (decision) return decision.verdict === 'fine' ? 'counted' : 'excluded';
   return flag ? 'review' : 'counted';
 }
+
+// ── Shopify check notice ─────────────────────────────────────────────────────
+
+// The check runs every 4 hours, so past this a run was missed.
+const CHECK_OVERDUE_MS = 6 * 60 * 60_000;
+// New orders wait for the next run; a few are normal, this many aren't.
+const MANY_UNCHECKED = 100;
+
+/** What to tell people when the Shopify check isn't keeping up, or null when it is. */
+export function shopifyCheckNotice(shopify: { checkedAt: string | null; unchecked: number }, now: number): string | null {
+  const overdue = !shopify.checkedAt || now - Date.parse(shopify.checkedAt) > CHECK_OVERDUE_MS;
+  if (!overdue && shopify.unchecked <= MANY_UNCHECKED) return null;
+  const waiting = shopify.unchecked > 0
+    ? ` ${shopify.unchecked} order${shopify.unchecked === 1 ? ' hasn’t' : 's haven’t'} been checked yet.`
+    : '';
+  return `The Shopify check is ${overdue ? 'overdue' : 'behind'}, so some cancelled or shipped projects may be counted.${waiting}`;
+}
