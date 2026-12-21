@@ -1,7 +1,8 @@
 // Status ownership for the Preview tab: which pipeline statuses each
 // department owns, and how long the projects sitting in them have waited.
 //
-// Department → statuses matches the Department Dashboard (PipelineSection).
+// Department → statuses matches the Department Dashboard (PipelineSection),
+// except Glued: Design owns it here, Fulfillment there.
 // "Order Received" (the intake queue) isn't owned by a department there, so
 // it isn't here either.
 
@@ -12,8 +13,8 @@ export type Department = typeof DEPARTMENTS[number];
 
 export const DEPT_STATUSES: Record<Department, string[]> = {
   Preservation: ['bouquetReceived', 'checkedOn', 'progress', 'almostReadyToFrame'],
-  Design:       ['readyToFrame', 'frameCompleted', 'disapproved', 'approved'],
-  Fulfillment:  ['readyToSeal', 'glued', 'readyToPackage', 'readyToFulfill', 'preparingToBeShipped'],
+  Design:       ['readyToFrame', 'frameCompleted', 'disapproved', 'approved', 'glued'],
+  Fulfillment:  ['readyToSeal', 'readyToPackage', 'readyToFulfill', 'preparingToBeShipped'],
 };
 
 export const STATUS_LABELS: Record<string, string> = {
