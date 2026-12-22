@@ -1,5 +1,5 @@
 'use client';
-import { useMemo, useState, useEffect } from 'react';
+import { useMemo, useState } from 'react';
 import { PipelineSection } from './PipelineSection';
 import { ResponseTimeSection } from './ResponseTimeSection';
 import { EventDateSection } from './EventDateSection';
@@ -16,6 +16,7 @@ import DesignQualityPage from './DesignQualityPage';
 import PreviewPage from './PreviewPage';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { HelpTip, HelpTipProvider, HelpToggle } from './HelpTip';
+import { getLocationQueues, useLocationSnapshot } from './useLocationSnapshot';
 
 interface PipelineCount {
   status: string;
@@ -23,33 +24,9 @@ interface PipelineCount {
   count: number;
 }
 
-// Mirrors what /api/location-counts returns for status counts
-interface LocationCounts {
-  Utah:    Record<string, number>;
-  Georgia: Record<string, number>;
-}
-
 export function DashboardClient({ pipeline }: { pipeline: PipelineCount[] }) {
-  const [mainTab, setMainTab] = useState<'dashboard' | 'scheduling' | 'inventory' | 'scorecards' | 'kpis' | 'designQuality' | 'growth' | 'labor' | 'team' | 'preview'>('dashboard');
   // Redirect user role to personal dashboard handled server-side
-  const { user, loading: userLoading, error: userError, retry: retryUser } = useCurrentUser();
-
-  // ── Shared location counts (used by both SortedLocationSection and SchedulePage) ──
-  const [locationCounts, setLocationCounts] = useState<LocationCounts | null>(null);
-
-  useEffect(() => {
-    fetch('/api/location-counts')
-      .then(r => r.json())
-      .then((d: LocationCounts) => setLocationCounts(d))
-      .catch(() => {/* leave null, each section handles its own fallback */});
-  }, []);
-
-  const locations = useMemo(() => {
-    const locs = [...new Set(pipeline.map(r => r.location))].filter(Boolean).sort();
-    return ['All', ...locs];
-  }, [pipeline]);
-
-  const [location, setLocation] = useState('Utah');
+  const { user, realUser, loading: userLoading, error: userError, retry: retryUser } = useCurrentUser();
 
   if (userLoading) {
     return (
@@ -68,31 +45,33 @@ export function DashboardClient({ pipeline }: { pipeline: PipelineCount[] }) {
     );
   }
 
-  // ── Derived queue numbers passed into SchedulePage ──────────────────────────
-  // Design queues: Ready to Frame + Almost Ready to Frame
-  const utahDesignable    = (locationCounts?.Utah?.readyToFrame    ?? 0)
-                          + (locationCounts?.Utah?.almostReadyToFrame ?? 0);
-  const georgiaDesignable = (locationCounts?.Georgia?.readyToFrame    ?? 0)
-                          + (locationCounts?.Georgia?.almostReadyToFrame ?? 0);
-
-  // Preservation queues: Bouquet Received + Checked On + In Progress
-  const utahPreservation    = (locationCounts?.Utah?.bouquetReceived ?? 0)
-                            + (locationCounts?.Utah?.checkedOn       ?? 0)
-                            + (locationCounts?.Utah?.progress        ?? 0);
-  const georgiaPreservation = (locationCounts?.Georgia?.bouquetReceived ?? 0)
-                            + (locationCounts?.Georgia?.checkedOn       ?? 0)
-                            + (locationCounts?.Georgia?.progress        ?? 0);
-
-  // Fulfillment queues: Approved + Glued (ready to seal)
-  const utahFulfillment    = (locationCounts?.Utah?.approved    ?? 0)
-                           + (locationCounts?.Utah?.glued       ?? 0);
-  const georgiaFulfillment = (locationCounts?.Georgia?.approved    ?? 0)
-                           + (locationCounts?.Georgia?.glued       ?? 0);
-
   // User role sees their personal dashboard inline
-  if (user && user.profile.role === 'user') {
+  if (user.profile.role === 'user') {
     return <MyDashboardClient profile={user.profile} />;
   }
+
+  return <DepartmentDashboard
+    key={JSON.stringify([realUser?.profile.clerk_user_id, user.profile.clerk_user_id, user.profile.role])}
+    pipeline={pipeline}
+    user={user}
+  />;
+}
+
+function DepartmentDashboard({ pipeline, user }: {
+  pipeline: PipelineCount[];
+  user: NonNullable<ReturnType<typeof useCurrentUser>['user']>;
+}) {
+  const [mainTab, setMainTab] = useState<'dashboard' | 'scheduling' | 'inventory' | 'scorecards' | 'kpis' | 'designQuality' | 'growth' | 'labor' | 'team' | 'preview'>('dashboard');
+  const { data, loading, error, load } = useLocationSnapshot();
+
+  const locations = useMemo(() => {
+    const locs = [...new Set(pipeline.map(r => r.location))].filter(Boolean).sort();
+    return ['All', ...locs];
+  }, [pipeline]);
+
+  const [location, setLocation] = useState('Utah');
+  const utahQueues = data ? getLocationQueues(data.Utah) : undefined;
+  const georgiaQueues = data ? getLocationQueues(data.Georgia) : undefined;
 
   // Matches the roles requireGrader() allows in src/lib/designQuality.ts.
   const canGradeDesign = ['admin', 'general_manager', 'manager'].includes(user.profile.role);
@@ -117,7 +96,10 @@ export function DashboardClient({ pipeline }: { pipeline: PipelineCount[] }) {
         ] as const).map(([id, label]) => (
           <button
             key={id}
-            onClick={() => setMainTab(id)}
+            onClick={() => {
+              if (id === 'dashboard' && mainTab !== 'dashboard') void load({ reusePending: true });
+              setMainTab(id);
+            }}
             className={`px-6 py-3 text-sm font-medium border-b-2 -mb-px transition-colors ${
               mainTab === id
                 ? 'border-indigo-600 text-indigo-600'
@@ -152,7 +134,7 @@ export function DashboardClient({ pipeline }: { pipeline: PipelineCount[] }) {
             </div>
           </div>
           <PipelineSection pipeline={pipeline} location={location} departmentFilter={user?.profile.role === 'manager' ? user?.profile.department : null} />
-          <SortedLocationSection />
+          <SortedLocationSection data={data} loading={loading} error={error} load={load} />
           <EventDateSection />
           <ResponseTimeSection location={location} />
         </div>
@@ -179,13 +161,13 @@ export function DashboardClient({ pipeline }: { pipeline: PipelineCount[] }) {
       {/* ── SCHEDULING TAB ───────────────────────────────────────────────────── */}
       {mainTab === 'scheduling' && user.permissions.canViewScheduling && (
         <SchedulePage
-          utahDesignable={utahDesignable}
-          georgiaDesignable={georgiaDesignable}
-          utahPreservation={utahPreservation}
-          georgiaPreservation={georgiaPreservation}
-          utahFulfillment={utahFulfillment}
-          georgiaFulfillment={georgiaFulfillment}
-          countsLoading={locationCounts === null}
+          utahDesignable={utahQueues?.designable}
+          georgiaDesignable={georgiaQueues?.designable}
+          utahPreservation={utahQueues?.preservation}
+          georgiaPreservation={georgiaQueues?.preservation}
+          utahFulfillment={utahQueues?.fulfillment}
+          georgiaFulfillment={georgiaQueues?.fulfillment}
+          countsLoading={data === null}
           canEditUtah={user?.permissions.canEditUtah ?? false}
           canEditGeorgia={user?.permissions.canEditGeorgia ?? false}
           canViewCPO={user?.permissions.canViewCPO ?? false}
