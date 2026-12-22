@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { PRESERVATION_WEEKS, projectDesignOutput, simulateDesignTurnarounds, simulateStaffedTurnarounds } from '../src/lib/designTurnaround.ts';
+import { PRESERVATION_WEEKS, projectDesignOutput, simulateDesignTurnarounds, simulateFulfillmentTurnarounds, simulateStaffedTurnarounds } from '../src/lib/designTurnaround.ts';
 
 const WEEKS = 52;
 const flat = (n: number) => Array.from({ length: WEEKS }, () => n);
@@ -57,11 +57,25 @@ test('a backlog that clears after the last tracked week still drops to intake', 
   assert.equal(output.at(-1), 90);
 });
 
-test("this week's cohort is not added twice, and logged output replaces this week's projection", () => {
+test("this week's cohort is not added twice, and output already logged is not handed over again", () => {
   assert.equal(projectDesignOutput(30, flat(50), flat(100))[0], 30);
   const logged = projectDesignOutput(300, flat(50), flat(80), 80);
-  assert.equal(logged[0], 80);
-  assert.equal(projectDesignOutput(0, flat(50), flat(80), 80)[0], 80);
+  assert.equal(logged[0], 0);
+  assert.equal(logged[1], 80);
+});
+
+test("this week's Design output stays in Fulfillment's line for later weeks", () => {
+  // 300 waiting + 100 this week - 100 done leaves 300, so next week's 100 make 400.
+  const turnaround = simulateFulfillmentTurnarounds(300, flat(100), flat(100));
+  assert.deepEqual(turnaround.slice(0, 3), [3, 3, 3]);
+});
+
+test("Fulfillment's estimate for this week is the same before and after Design logs it", () => {
+  const before = projectDesignOutput(500, flat(80), flat(100));
+  const after = projectDesignOutput(400, flat(80), flat(100), 100);
+  assert.equal(
+    simulateFulfillmentTurnarounds(300, before, flat(90))[0],
+    simulateFulfillmentTurnarounds(300 + 100, after, flat(90))[0]);
 });
 
 test('design output never exceeds capacity, or the starting queue plus arrivals', () => {
