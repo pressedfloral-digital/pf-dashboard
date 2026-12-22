@@ -189,6 +189,7 @@ export function DashboardClient({ pipeline }: { pipeline: PipelineCount[] }) {
           canEditUtah={user?.permissions.canEditUtah ?? false}
           canEditGeorgia={user?.permissions.canEditGeorgia ?? false}
           canViewCPO={user?.permissions.canViewCPO ?? false}
+          canViewTeamFlow={user?.permissions.canViewTeamFlow ?? false}
           userLocation={user?.profile.location ?? null}
           userDepartment={user?.profile.department ?? null}
           userRole={user?.profile.role ?? 'admin'}

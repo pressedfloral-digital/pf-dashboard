@@ -42,6 +42,8 @@ import { HelpTip } from './HelpTip';
 import { WeekCell, WeekHead } from './WeekCell';
 import { ReadOnlyGate } from './PermissionGate';
 import { PreservationFlowTab, TurnaroundDots, type PresFlowWeek } from './PreservationFlowTab';
+import { TeamFlowPlanner } from './TeamFlowPlanner';
+import type { FlowInputs } from '@/lib/teamFlow';
 import { DEFAULT_FLOW_DAY_PCTS, simulateFlowWeek, splitArrivals, type FlowDayInput } from '@/lib/preservationFlow';
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
@@ -4573,6 +4575,7 @@ interface SchedulePageProps {
   canEditUtah?:       boolean;
   canEditGeorgia?:    boolean;
   canViewCPO?:        boolean;
+  canViewTeamFlow?:   boolean;
   userLocation?:      string | null;
   userDepartment?:    string | null;
   userRole?:          string;
@@ -4591,6 +4594,7 @@ export function SchedulePage({
   canEditUtah       = false,
   canEditGeorgia    = false,
   canViewCPO        = true,
+  canViewTeamFlow   = false,
   userLocation      = null,
   userDepartment    = null,
   userRole          = 'admin',
@@ -4602,9 +4606,10 @@ export function SchedulePage({
   // Permission derived from current location
   const canEditCurrent = location === 'Utah' ? canEditUtah : canEditGeorgia;
   const defaultDept = (userDepartment as 'design' | 'preservation' | 'fulfillment' | null) ?? 'design';
-  const [dept, setDept] = useState<'design' | 'preservation' | 'fulfillment' | 'master' | 'payroll' | 'resin' | 'bloomstock'>(defaultDept);
+  const [dept, setDept] = useState<'design' | 'preservation' | 'fulfillment' | 'master' | 'payroll' | 'resin' | 'bloomstock' | 'teamflow'>(defaultDept);
   // Which department tabs this user sees.
   const deptVisible = (id: string): boolean => {
+    if (id === 'teamflow') return canViewTeamFlow;
     if (userRole === 'manager' && userDepartment) {
       // The Utah design manager also runs Resin and Bloom Stock (both Utah-only).
       if (userDepartment === 'design' && userLocation === 'Utah') {
@@ -4717,6 +4722,11 @@ export function SchedulePage({
     return weekObj;
   });
 
+  // Which location each set of actuals below was loaded for. Switching location
+  // leaves the old numbers up until the new ones arrive; the Team flow planner
+  // waits for all four instead of planning from a mix.
+  const [actualsFor, setActualsFor] = useState<Partial<Record<'pres' | 'team' | 'otherPres' | 'otherTeam', 'Utah' | 'Georgia'>>>({});
+
   // Preservation actuals from Supabase
   const [presActuals, setPresActuals] = useState<Record<string, number>>({});
   const [presActualsLoading, setPresActualsLoading] = useState(false);
@@ -4729,6 +4739,7 @@ export function SchedulePage({
         const map: Record<string, number> = {};
         (d.preservationActuals ?? []).forEach(row => { map[row.week_of] = row.received; });
         setPresActuals(map);
+        if (d.preservationActuals) setActualsFor(a => ({ ...a, pres: location }));
       })
       .catch(() => {})
       .finally(() => setPresActualsLoading(false));
@@ -4742,7 +4753,10 @@ export function SchedulePage({
   useEffect(() => {
     fetch(`/api/actuals?location=${location}&type=team&weeks=52`)
       .then(r => r.json())
-      .then((d: { teamActuals?: typeof teamActuals }) => { setTeamActuals(d.teamActuals ?? []); })
+      .then((d: { teamActuals?: typeof teamActuals }) => {
+        setTeamActuals(d.teamActuals ?? []);
+        if (d.teamActuals) setActualsFor(a => ({ ...a, team: location }));
+      })
       .catch(() => {});
   }, [location]);
 
@@ -4786,15 +4800,19 @@ export function SchedulePage({
         const map: Record<string, number> = {};
         (d.preservationActuals ?? []).forEach(row => { map[row.week_of] = row.received; });
         setOtherPresActuals(map);
+        if (d.preservationActuals) setActualsFor(a => ({ ...a, otherPres: otherLocation }));
       })
       .catch(() => {});
     fetch(`/api/actuals?location=${otherLocation}&type=team&weeks=52`)
       .then(r => r.json())
-      .then((d: { teamActuals?: TeamActualRow[] }) => setOtherTeamActuals(d.teamActuals ?? []))
+      .then((d: { teamActuals?: TeamActualRow[] }) => {
+        setOtherTeamActuals(d.teamActuals ?? []);
+        if (d.teamActuals) setActualsFor(a => ({ ...a, otherTeam: otherLocation }));
+      })
       .catch(() => {});
   }, [otherLocation]);
-  const { companyMultipliers, distributionPct } = useGrowthSettings();
-  const { estimates: distributionEstimates, getSuggestedUtPct } = useDistributionEstimate();
+  const { companyMultipliers, distributionPct, loaded: growthLoaded } = useGrowthSettings();
+  const { estimates: distributionEstimates, getSuggestedUtPct, loaded: distributionLoaded } = useDistributionEstimate();
 
   // Design delivery promises — the "weeks until designed" in the most recent
   // biweekly bloom update emailed to clients (buffers included), see the
@@ -5592,6 +5610,40 @@ export function SchedulePage({
     simulateFulfillmentTurnarounds(ffDerivedBacklogForPipeline, designOutputByWeek, ffCapacityByWeekForPipeline),
     [ffDerivedBacklogForPipeline, designOutputByWeek, ffCapacityByWeekForPipeline]);
 
+  // ── Team flow planner ────────────────────────────────────────────────────────
+  // The same queue, bouquets and capacity as Queue & Turnaround. The queues are
+  // already net of anything logged this week, so this week's capacity is only
+  // what's left of the schedule. Null until everything for this location is in.
+  const teamFlowReady = canViewTeamFlow && !settingsLoading && !settingsLoadError && settingsLocation === location
+    && actualsFor.pres === location && actualsFor.team === location
+    && actualsFor.otherPres === otherLocation && actualsFor.otherTeam === otherLocation
+    && growthLoaded && distributionLoaded;
+  const teamFlowInputs = useMemo<FlowInputs | null>(() => {
+    if (!teamFlowReady) return null;
+    const thisWeek = getMondayDate(0).getTime();
+    const age = (weekOf: string) => Math.round((thisWeek - new Date(weekOf + 'T00:00:00').getTime()) / (7 * 24 * 60 * 60 * 1000));
+    const leftThisWeek = (scheduled: number[], logged: number) => scheduled.map((v, w) => Math.round(w === 0 ? Math.max(0, v - logged) : v));
+    const loggedFf = teamActuals.filter(r => r.department === 'fulfillment' && r.week_of === isoMonday(0)).reduce((s, r) => s + (r.actual_orders ?? 0), 0);
+    let designed = cohortIntake.alreadyDesigned;
+    const designLine = cohortIntake.designableCohorts.flatMap((c): [number, number][] => {
+      const gone = Math.min(designed, c.count);
+      designed -= gone;
+      return c.count > gone ? [[age(c.weekOf), c.count - gone]] : [];
+    });
+    return {
+      start: { design: cohortIntake.remainingQueue, ff: ffDerivedBacklogForPipeline },
+      dried: graduatingCohorts.map(v => Math.round(v)),
+      capacity: {
+        design: leftThisWeek(weeklyTotals.map(t => t.totalFrames), cohortIntake.designedByWeek[isoMonday(0)] ?? 0),
+        ff: leftThisWeek(ffCapacityByWeekForPipeline, loggedFf),
+      },
+      line: {
+        design: designLine,
+        ff: ffCohortIntake.ffQueueCohorts.filter(c => c.remaining > 0).map(c => [age(c.weekOf), c.remaining]),
+      },
+    };
+  }, [teamFlowReady, teamActuals, cohortIntake, ffCohortIntake, ffDerivedBacklogForPipeline, graduatingCohorts, weeklyTotals, ffCapacityByWeekForPipeline]);
+
   // "Planned" Fulfillment capacity — same hire-hours-carry-forward pattern as
   // Design's hiringPlan.planCapacity, but for Fulfillment's own hypothetical
   // new hire (settings.ffNewHireHours), lifted here so the merged pipeline
@@ -5872,6 +5924,7 @@ export function SchedulePage({
               ['payroll',      'Payroll Upload'],
               ['resin',        'Resin'],
               ['bloomstock',   'Bloom Stock Products'],
+              ['teamflow',     'Team Flow Planner'],
             ] as const).filter(([id]) => deptVisible(id)).map(([id, label]) => (
               <button key={id} onClick={() => setDept(id)}
                 className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
@@ -7066,6 +7119,7 @@ export function SchedulePage({
       )}
       {/* Utah-only, like Resin — shows regardless of the location toggle */}
       {dept === 'bloomstock' && <BloomStockPage canEdit={canEditUtah} canViewCPO={canViewCPO} />}
+      {dept === 'teamflow' && canViewTeamFlow && <TeamFlowPlanner location={location} inputs={teamFlowInputs} />}
       {dept === 'master' && (
         <>
         <div className="bg-white border border-slate-100 rounded-xl p-4">
