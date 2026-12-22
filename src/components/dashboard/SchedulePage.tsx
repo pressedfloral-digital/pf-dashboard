@@ -6691,8 +6691,9 @@ export function SchedulePage({
                           const totalToDesignPlanned = (!done && weeksLeftPlanned !== null) ? row.weeksElapsed + weeksLeftPlanned : null;
                           // The real turnaround can't go below PRESERVATION_WEEKS (bouquets
                           // have to dry), so on its own it hides overstaffing. When Design is
-                          // staffed for less than that, the bar shows the staffed-for number;
-                          // "Total to design" keeps the real weeks and date alongside it.
+                          // staffed for less than that, the staffed-for number is the headline
+                          // in both columns; the real weeks and date sit under it. Dates always
+                          // come from the real number, so they never run backwards.
                           const intakeOffset = notYetIn ? -row.weeksElapsed : null;
                           const belowFloor = (staffed: number | null | undefined, real: number | null) =>
                             staffed != null && real !== null && staffed < PRESERVATION_WEEKS && staffed < real ? staffed : null;
@@ -6702,7 +6703,9 @@ export function SchedulePage({
                           // after a slow one), so only call it overstaffed at the floor.
                           const schedOverstaffed = schedStaffedFor !== null && totalToDesign !== null && totalToDesign <= PRESERVATION_WEEKS;
                           const planOverstaffed  = planStaffedFor !== null && totalToDesignPlanned !== null && totalToDesignPlanned <= PRESERVATION_WEEKS;
-                          const staffedForTip = `If these bouquets didn't have to dry, Design's schedule could finish them in about this many weeks. They still need ${PRESERVATION_WEEKS} weeks to dry, so the real date is under Total to design.`;
+                          const staffedForTip = `If these bouquets didn't have to dry, Design's schedule could finish them in about this many weeks. They still need ${PRESERVATION_WEEKS} weeks to dry, so the smaller line under Total to design has the real finish.`;
+                          const headline        = schedStaffedFor ?? totalToDesign;
+                          const headlinePlanned = planStaffedFor ?? totalToDesignPlanned;
                           // For received cohorts, the bar below is "weeks until designed" —
                           // how much longer THIS cohort, already in the shop, has to wait.
                           // For not-yet-received weeks that hasn't happened yet, so the
@@ -6860,7 +6863,7 @@ export function SchedulePage({
                                 ) : (
                                   <div className="space-y-1" title={schedStaffedFor !== null || planStaffedFor !== null ? staffedForTip : undefined}>
                                     <div className="flex items-center gap-2">
-                                      <span className="text-[10px] text-slate-400 w-14 shrink-0">{schedStaffedFor !== null ? 'Staffed for' : 'Scheduled'}</span>
+                                      <span className="text-[10px] text-slate-400 w-14 shrink-0">Scheduled</span>
                                       {barWeeks === 0 && !notYetIn ? (
                                         <span className="text-xs font-semibold text-indigo-700">this week</span>
                                       ) : (
@@ -6903,19 +6906,24 @@ export function SchedulePage({
                                 )}
                               </td>
                               <td className="px-3 py-2 text-center">
-                                {totalToDesign !== null ? (
-                                  <div className="space-y-0.5">
-                                    <div className={`text-xs font-semibold ${totalToDesign <= 10 ? 'text-green-700' : totalToDesign <= 18 ? 'text-amber-700' : 'text-red-700'}`}>
-                                      ~{totalToDesign} wks <span className="font-normal text-slate-400">· {fmtShortDate(addDays(row.weekOf, totalToDesign * 7))}</span>
+                                {totalToDesign !== null && headline !== null ? (
+                                  <div className="space-y-0.5" title={schedStaffedFor !== null || planStaffedFor !== null ? staffedForTip : undefined}>
+                                    <div className={`text-xs font-semibold ${schedStaffedFor !== null ? 'text-orange-700' : headline <= 10 ? 'text-green-700' : headline <= 18 ? 'text-amber-700' : 'text-red-700'}`}>
+                                      ~{headline} wk{headline !== 1 ? 's' : ''}
+                                      {schedStaffedFor === null && (
+                                        <span className="font-normal text-slate-400"> · {fmtShortDate(addDays(row.weekOf, totalToDesign * 7))}</span>
+                                      )}
                                     </div>
                                     {schedStaffedFor !== null && (
-                                      <div className="text-[10px] font-medium text-orange-600" title={staffedForTip}>
-                                        staffed for ~{schedStaffedFor} wk{schedStaffedFor !== 1 ? 's' : ''}
+                                      <div className={`text-[10px] ${schedOverstaffed ? 'text-slate-400' : 'font-medium text-red-600'}`}>
+                                        {schedOverstaffed ? 'with drying' : 'will really take'} ~{totalToDesign} wks · {fmtShortDate(addDays(row.weekOf, totalToDesign * 7))}
                                       </div>
                                     )}
-                                    {totalToDesignPlanned !== null && totalToDesignPlanned !== totalToDesign && (
-                                      <div className={`text-[10px] font-medium ${totalToDesignPlanned <= 10 ? 'text-emerald-600' : totalToDesignPlanned <= 18 ? 'text-amber-600' : 'text-red-600'}`}>
-                                        planned ~{totalToDesignPlanned} wks · {fmtShortDate(addDays(row.weekOf, totalToDesignPlanned * 7))}
+                                    {totalToDesignPlanned !== null && headlinePlanned !== null
+                                      && (headlinePlanned !== headline || totalToDesignPlanned !== totalToDesign) && (
+                                      <div className={`text-[10px] font-medium ${planStaffedFor !== null ? 'text-orange-600' : headlinePlanned <= 10 ? 'text-emerald-600' : headlinePlanned <= 18 ? 'text-amber-600' : 'text-red-600'}`}>
+                                        planned ~{headlinePlanned} wk{headlinePlanned !== 1 ? 's' : ''}
+                                        {planStaffedFor !== null ? ` (really ~${totalToDesignPlanned})` : ''} · {fmtShortDate(addDays(row.weekOf, totalToDesignPlanned * 7))}
                                       </div>
                                     )}
                                   </div>
