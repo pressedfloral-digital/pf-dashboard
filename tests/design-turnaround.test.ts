@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { PRESERVATION_WEEKS, simulateDesignTurnarounds, simulateStaffedTurnarounds } from '../src/lib/designTurnaround.ts';
+import { PRESERVATION_WEEKS, projectDesignOutput, simulateDesignTurnarounds, simulateStaffedTurnarounds } from '../src/lib/designTurnaround.ts';
 
 const WEEKS = 52;
 const flat = (n: number) => Array.from({ length: WEEKS }, () => n);
@@ -33,6 +33,49 @@ test('real dates never go backward or beat drying time, and staffed-for never ex
       if (r === null) return;
       assert.ok(r >= PRESERVATION_WEEKS);
       assert.ok(staffed[w] !== null && staffed[w]! <= r);
+    });
+  }
+});
+
+test('design output is capacity while there is a backlog, then falls to intake', () => {
+  // 300 waiting, 50 more a week, 100 capacity: week 0 leaves 200, and each later
+  // week nets -50, so the queue runs out in week 4.
+  const output = projectDesignOutput(300, flat(50), flat(100));
+  assert.equal(output.length, WEEKS * 2);
+  assert.deepEqual(output.slice(0, 7), [100, 100, 100, 100, 100, 50, 50]);
+  assert.ok(output.slice(5).every(o => o === 50));
+});
+
+test('design output stays at capacity when the backlog never empties', () => {
+  assert.ok(projectDesignOutput(500, flat(120), flat(100)).every(o => o === 100));
+});
+
+test('a backlog that clears after the last tracked week still drops to intake', () => {
+  // 690 left after week 0, then -10 a week, so it runs out around week 69.
+  const output = projectDesignOutput(790, flat(90), flat(100));
+  assert.equal(output[WEEKS], 100);
+  assert.equal(output.at(-1), 90);
+});
+
+test("this week's cohort is not added twice, and logged output replaces this week's projection", () => {
+  assert.equal(projectDesignOutput(30, flat(50), flat(100))[0], 30);
+  const logged = projectDesignOutput(300, flat(50), flat(80), 80);
+  assert.equal(logged[0], 80);
+  assert.equal(projectDesignOutput(0, flat(50), flat(80), 80)[0], 80);
+});
+
+test('design output never exceeds capacity, or the starting queue plus arrivals', () => {
+  let seed = 11;
+  const rand = (n: number) => { seed = (seed * 16807) % 2147483647; return seed % n; };
+  for (let run = 0; run < 2000; run++) {
+    const intake = flat(0).map(() => rand(230)), capacity = flat(0).map(() => rand(200)), queue = rand(900);
+    let supply = queue, produced = 0;
+    projectDesignOutput(queue, intake, capacity).forEach((o, w) => {
+      const tracked = Math.min(w, WEEKS - 1);
+      if (w > 0) supply += intake[tracked];
+      produced += o;
+      assert.ok(o >= 0 && o <= capacity[tracked]);
+      assert.ok(produced <= supply);
     });
   }
 });

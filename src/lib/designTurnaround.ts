@@ -72,3 +72,22 @@ export function simulateStaffedTurnarounds(startQueue: number, graduatingByWeek:
     return null;
   });
 }
+
+// What Design actually hands to Fulfillment each week: its capacity while there's
+// a backlog, but only the bouquets that finish drying once the queue is empty.
+// Same queue recurrence as simulateDesignTurnarounds, so both agree on the week
+// the queue runs out. startQueue already includes week 0's graduating cohort.
+// loggedThisWeek is this week's real output, used as-is when it exists.
+// Runs past the last tracked week (twice the tracked length, holding intake and
+// capacity steady), so a backlog that clears after it still shows the drop.
+export function projectDesignOutput(startQueue: number, graduatingByWeek: number[], frameCapacityByWeek: number[], loggedThisWeek?: number): number[] {
+  const weeks = frameCapacityByWeek.length;
+  let queue = Math.max(0, startQueue);
+  return Array.from({ length: weeks * 2 }, (_, w) => {
+    const tracked = Math.min(w, weeks - 1);
+    if (w > 0) queue += graduatingByWeek[tracked] ?? 0;
+    const output = Math.min(queue, frameCapacityByWeek[tracked]);
+    queue -= output;
+    return w === 0 ? loggedThisWeek ?? output : output;
+  });
+}
