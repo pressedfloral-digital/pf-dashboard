@@ -75,7 +75,8 @@ test('empty queues and no capacity do not hang or crash', () => {
   assert.equal(flowGoals(inputs({ start: { design: 0, ff: 0 }, line: { design: [], ff: [] }, dried: [0] }), noEdits(), 27).fastest, null);
 });
 
-test('only listed accounts can see the planner', () => {
-  assert.equal(canViewTeamFlow('user_someone_else'), false);
-  assert.equal(canViewTeamFlow(null), false);
+test('only general managers and listed accounts can see the planner', () => {
+  assert.equal(canViewTeamFlow('user_someone_else', 'general_manager'), true);
+  for (const role of ['admin', 'manager', 'viewer', 'user', null]) assert.equal(canViewTeamFlow('user_someone_else', role), false);
+  assert.equal(canViewTeamFlow(null, 'general_manager'), false);
 });

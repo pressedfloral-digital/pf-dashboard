@@ -37,7 +37,7 @@ export async function GET() {
   const permissions = {
     ...derivePermissions(profile),
     canViewPreview: canViewPreview(userId, profile.role),
-    canViewTeamFlow: canViewTeamFlow(userId),
+    canViewTeamFlow: canViewTeamFlow(userId, profile.role),
   };
 
   return NextResponse.json({ profile, permissions });

@@ -30,8 +30,8 @@ export interface Permissions {
   /** In-progress Preview tab: general managers and allowlisted accounts.
    *  Added by the routes via src/lib/previewAccess.ts, not derivePermissions. */
   canViewPreview?: boolean;
-  /** Team flow planner tab on Scheduling: listed accounts only. Added by the
-   *  routes via src/lib/teamFlowAccess.ts, not derivePermissions. */
+  /** Team flow planner tab on Scheduling: general managers and listed
+   *  accounts. Added by the routes via src/lib/teamFlowAccess.ts, not derivePermissions. */
   canViewTeamFlow?: boolean;
 }
 
