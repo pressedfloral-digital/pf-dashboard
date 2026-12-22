@@ -3,6 +3,7 @@ import { createClient } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
 import { derivePermissions } from "@/lib/permissions";
 import { canViewPreview } from "@/lib/previewAccess";
+import { canViewTeamFlow } from "@/lib/teamFlowAccess";
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -50,11 +51,13 @@ export async function GET(
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
-  // The tab shows while impersonating only if both people can see it: its API
-  // routes check the person actually signed in.
+  // These tabs show while impersonating only if both people can see them, so
+  // impersonating someone never reveals a tab. Preview's API routes also check
+  // the person actually signed in.
   const permissions = {
     ...derivePermissions(target),
     canViewPreview: canViewPreview(target.clerk_user_id, target.role) && canViewPreview(requestor.clerk_user_id, requestor.role),
+    canViewTeamFlow: canViewTeamFlow(target.clerk_user_id) && canViewTeamFlow(requestor.clerk_user_id),
   };
 
   return NextResponse.json({ profile: target, permissions });

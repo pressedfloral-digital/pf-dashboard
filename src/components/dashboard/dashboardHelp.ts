@@ -337,6 +337,7 @@ export const DASHBOARD_HELP = {
   'sched.dept.master':       { what: 'Everyone at a location by day, across departments, with days off and availability.', source: 'Rosters, schedules and time off saved in Supabase.' },
   'sched.dept.payroll':      { what: 'Upload Rippling payroll and hours reports that feed CPO everywhere.', source: 'Rippling report files you upload; stored in Supabase.' },
   'sched.dept.resin':        { what: 'Resin team schedule, queue and turnaround.', source: 'Resin orders synced from Shopify into Supabase; schedules saved in Supabase.' },
+  'sched.dept.teamflow':     { what: 'What-if planner for Design and Fulfillment output, queues and turnaround. Never changes the real schedule.', source: 'The same live schedules, queues and bouquet estimates as Queue & Turnaround; your changes stay in this browser.' },
   'sched.dept.bloomstock':   { what: 'Handprint/paw print/footprint frames and recreations: schedule, open orders and deadlines.', source: 'Live Shopify orders for those products; hours from Rippling uploads.' },
   'sched.tab.thisweek':      { what: 'This week day by day: who\'s scheduled, planned vs. actual output, and month-to-date ratio and CPO.', source: 'Saved schedules + PF API completed production + KPI actuals.' },
   'sched.tab.schedule':      { what: 'Hours each person is scheduled each week going forward. Edits save automatically.', source: 'Schedules and rosters saved in Supabase.' },
