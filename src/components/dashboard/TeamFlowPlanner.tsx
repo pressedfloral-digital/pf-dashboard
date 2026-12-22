@@ -304,7 +304,7 @@ function Lane(p: LaneProps) {
             ))}
             {spare[w] > 0 && <span>Room for <b className="text-slate-700">{fmt(spare[w])}</b> more</span>}
             <span>Turnaround <b className="text-slate-700">{weeksLabel(t.shown)}</b>
-              {t.shown !== t.real && <span className={(t.real ?? 99) > PRESERVATION_WEEKS ? 'text-rose-700' : ''}> (really {weeksLabel(t.real)})</span>}
+              {t.shown !== t.real && <span> (really {weeksLabel(t.real)})</span>}
             </span>
           </div>
           <FlowChart {...p} onPick={week => { p.onSelect(week); reveal(week); }} />
@@ -372,7 +372,7 @@ function niceMax(v: number): number {
 }
 
 const HEIGHT = 440, LEFT = 44, RIGHT = 8;
-const GRID = '#e2e8f0', INK = '#1e293b', MUTED = '#64748b', BAD = '#be123c';
+const GRID = '#e2e8f0', INK = '#1e293b', MUTED = '#64748b';
 
 // Three stacked charts on one timeline: work waiting, weekly flow, turnaround.
 function FlowChart({ team, weeks, lane, base, turnaround, baseTurnaround, selected, hover, onHover, onPick }: LaneProps & { onPick: (w: number) => void }) {
@@ -394,9 +394,7 @@ function FlowChart({ team, weeks, lane, base, turnaround, baseTurnaround, select
   const waitMax = niceMax(Math.max(...cut(lane.waiting), ...cut(base.waiting)));
   const flowMax = niceMax(Math.max(...cut(lane.in), ...cut(lane.capacity)));
   const shown = cut(turnaround).map(t => t.shown), baseShown = cut(baseTurnaround).map(t => t.shown);
-  // Weeks where Design has staff to spare, yet bouquets still wait longer than drying takes.
-  const reallyLate = cut(turnaround).flatMap((t, w) => t.shown !== t.real && t.real !== null && t.real > PRESERVATION_WEEKS ? [[w, t.real] as const] : []);
-  const turnMax = Math.max(4, 2 * Math.ceil(Math.max(...[...shown, ...baseShown, ...reallyLate.map(([, v]) => v)].map(v => v ?? 0)) / 2));
+  const turnMax = Math.max(4, 2 * Math.ceil(Math.max(...[...shown, ...baseShown].map(v => v ?? 0)) / 2));
   const y = scale(y0, y1, waitMax), z = scale(z0, z1, flowMax), u = scale(u0, u1, turnMax);
   const path = (values: (number | null)[], f: (v: number) => number) =>
     values.map((v, w) => v === null ? '' : `${w && values[w - 1] !== null ? 'L' : 'M'}${x(w).toFixed(1)},${f(v).toFixed(1)}`).join('');
@@ -430,11 +428,10 @@ function FlowChart({ team, weeks, lane, base, turnaround, baseTurnaround, select
         </>}
         {shown.some((v, w) => v !== baseShown[w]) && <path d={path(baseShown, u)} {...dashed} />}
         <path d={path(shown, u)} fill="none" stroke={color} strokeWidth={2} strokeLinejoin="round" />
-        {reallyLate.map(([w, v]) => <circle key={w} cx={x(w)} cy={u(v)} r={3} fill={BAD} />)}
         <g fill={INK} fontWeight={600}>
           <text x={LEFT} y={13}>Waiting at end of week{waitingChanged ? ' (dashed: schedule)' : ''}</text>
           <text x={LEFT} y={z0 - 11}>Out (bars) and in (line), jobs a week</text>
-          <text x={LEFT} y={u0 - 11}>{turnaroundTitle}{reallyLate.length ? ' (red: real wait)' : ''}</text>
+          <text x={LEFT} y={u0 - 11}>{turnaroundTitle}</text>
         </g>
         {waiting.map((_, w) => w % every === 0 && x(w) + 22 < width && <text key={w} x={x(w)} y={HEIGHT - 6} textAnchor="middle">{getWeekLabel(w)}</text>)}
       </svg>
