@@ -359,7 +359,7 @@ export const DASHBOARD_HELP = {
   'sched.historicals':       { what: 'Week-by-week actuals for this department and location. Edit any cell.', source: 'Weekly actuals in Supabase; synced counts from the PF API.' },
   'sched.weekActuals':       { what: 'Enter frames completed and hours worked for the selected week.', source: 'Saved to Supabase and shared with everyone.' },
   'sched.allWeeks':          { what: 'Every week saved so far.', source: 'Weekly actuals in Supabase.' },
-  'sched.weeksUntilDesigned':  { what: 'Estimated weeks from today until this intake week is designed.', source: 'Design queue (PF API) ÷ scheduled Design capacity.' },
+  'sched.weeksUntilDesigned':  { what: 'Estimated weeks until this intake week is designed. "Staffed for" under 8 weeks means Design has more hours scheduled than it needs: bouquets still take 8 weeks to dry.', source: 'Design queue (PF API) ÷ scheduled Design capacity.' },
   'sched.weeksUntilFulfilled': { what: 'Estimated weeks from today until this intake week ships.', source: 'Design estimate chained into the Fulfillment queue and capacity.' },
   'sched.bouquetsEst':       { what: 'Bouquets forecast to arrive that week.', source: 'Growth & Distribution forecast (last year × growth, split by location).' },
   'sched.disapproval':       { what: 'Disapprovals ÷ approvals. Green ≤15%.', source: 'PF API order status history.' },

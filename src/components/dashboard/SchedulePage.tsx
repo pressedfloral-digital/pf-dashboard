@@ -31,6 +31,7 @@ import {
   projectLocationIntake, estimateLocationBouquets, type IntakeProjectionInputs,
   type TeamActualRow,
 } from '@/lib/intakeHistory';
+import { PRESERVATION_WEEKS, simulateDesignTurnarounds, simulateStaffedTurnarounds } from '@/lib/designTurnaround';
 import { useGrowthSettings } from '@/hooks/useGrowthSettings';
 import { useDistributionEstimate } from '@/hooks/useDistributionEstimate';
 import { useProductionAssignmentCounts } from '@/hooks/useProductionAssignmentCounts';
@@ -67,7 +68,6 @@ interface WeekSchedule {
 const WEEKS              = 52;
 const LIVE_COUNTS_REFRESH_MS = 5 * 60 * 1000;
 const WINDOW             = 8;
-const PRESERVATION_WEEKS = 8;
 // Ratio assumed for a hypothetical new hire on the Queue & Turnaround planner —
 // a specialist pace, not the team's blended average, since a new hire isn't
 // presumed to start at whatever mix of senior/junior ratios happens to be
@@ -335,46 +335,6 @@ function ffStaffingStatus(week: FfStaffingWeek) {
 // cohorts graduating out of preservation, and a per-week design capacity (frames),
 // returns for each week w the total weeks (received → frame completed) for a bouquet
 // received in week w — or null if the queue never clears within the horizon.
-// Shared by the live turnaround projection and the capacity-goal solver below so
-// both always agree on how capacity translates into turnaround.
-function simulateDesignTurnarounds(startQueue: number, graduatingByWeek: number[], frameCapacityByWeek: number[]): (number | null)[] {
-  const weeks = frameCapacityByWeek.length;
-  // Simulate well past the tracked capacity/arrivals arrays — otherwise a
-  // cohort whose own FIFO position sits deep in a large backlog structurally
-  // can't ever clear (there's no array left to drain it with) and reads as
-  // "never clears," even under a hiring scenario aggressive enough to
-  // actually clear it a few months past week 51. Extrapolated weeks assume
-  // capacity and arrivals hold steady at the last tracked week's level —
-  // for capacity that correctly keeps assuming a hypothetical hire stays on
-  // once they've started, since hireHoursByWeek carries forward into the
-  // final tracked week already.
-  const horizon = weeks * 2;
-  const capacityAt   = (w: number) => w < weeks ? frameCapacityByWeek[w] : (frameCapacityByWeek[weeks - 1] ?? 0);
-  const graduatingAt = (w: number) => w < weeks ? (graduatingByWeek[w] ?? 0) : (graduatingByWeek[weeks - 1] ?? 0);
-  const queueAtStart: number[] = [startQueue];
-  for (let w = 0; w < horizon - 1; w++) {
-    const afterDrain    = Math.max(0, queueAtStart[w] - capacityAt(w));
-    const afterGraduate = afterDrain + graduatingAt(w + 1);
-    queueAtStart.push(afterGraduate);
-  }
-  return Array.from({ length: weeks }, (_, w) => {
-    const graduateWeek = w + PRESERVATION_WEEKS;
-    if (graduateWeek >= horizon) return null;
-    // queueAtStart[graduateWeek] already includes this cohort — it was added
-    // in by the recurrence above (queueAtStart[t] = afterDrain + graduatingByWeek[t]).
-    // Adding graduatingByWeek[w] on top double-counted the cohort using an
-    // unrelated week's number besides (w is PRESERVATION_WEEKS earlier than
-    // graduateWeek, not this cohort's own size), inflating every row's
-    // turnaround — worse the further out the row.
-    let remaining = queueAtStart[graduateWeek];
-    for (let fw = graduateWeek; fw < horizon; fw++) {
-      remaining -= capacityAt(fw);
-      if (remaining <= 0) return fw - w;
-    }
-    return null;
-  });
-}
-
 // Same simulation without the drying wait: result[w] is how long the queue
 // standing at week w takes to clear, i.e. the wait for work that ENTERS the
 // queue in week w. Used for Fulfillment, which has no drying stage. Don't use
@@ -5507,9 +5467,13 @@ export function SchedulePage({
       ? simulateDesignTurnarounds(cohortIntake.remainingQueue, graduatingCohorts, planCapacity.map(f => f * trendRatio))
       : planTurnaround;
 
+    const scheduledStaffedFor = simulateStaffedTurnarounds(cohortIntake.remainingQueue, graduatingCohorts, baseCapacity);
+    const planStaffedFor      = simulateStaffedTurnarounds(cohortIntake.remainingQueue, graduatingCohorts, planCapacity);
+
     return {
       scheduledHours, plannedHours, planTurnaround, scheduledTurnaround, hireHoursByWeek,
       scheduledTurnaroundTrend, planTurnaroundTrend, hoursPerFrame,
+      scheduledStaffedFor, planStaffedFor,
       baseCapacity, planCapacity,
     };
   }, [weeklyTotals, designCapacityByWeek, designers, settings.newHireHours, settings.designHours, teamActuals, cohortIntake.remainingQueue, graduatingCohorts]);
@@ -6716,12 +6680,20 @@ export function SchedulePage({
                           const weeksLeftPlanned = done ? null : row.designCompleteWeekPlanned;
                           const totalToDesign        = (!done && weeksLeft !== null) ? row.weeksElapsed + weeksLeft : null;
                           const totalToDesignPlanned = (!done && weeksLeftPlanned !== null) ? row.weeksElapsed + weeksLeftPlanned : null;
-                          // Not-yet-received weeks floor at PRESERVATION_WEEKS: a bouquet
-                          // can't be designed before it finishes drying. Landing exactly on
-                          // the floor means Design gets to it as soon as it's dry, so tag it
-                          // as "no design wait" — but always show the real turnaround/date.
-                          const schedNoWait = notYetIn && totalToDesign        !== null && totalToDesign        <= PRESERVATION_WEEKS;
-                          const planNoWait  = notYetIn && totalToDesignPlanned !== null && totalToDesignPlanned <= PRESERVATION_WEEKS;
+                          // The real turnaround can't go below PRESERVATION_WEEKS (bouquets
+                          // have to dry), so on its own it hides overstaffing. When Design is
+                          // staffed for less than that, the bar shows the staffed-for number;
+                          // "Total to design" keeps the real weeks and date alongside it.
+                          const intakeOffset = notYetIn ? -row.weeksElapsed : null;
+                          const belowFloor = (staffed: number | null | undefined, real: number | null) =>
+                            staffed != null && real !== null && staffed < PRESERVATION_WEEKS && staffed < real ? staffed : null;
+                          const schedStaffedFor = intakeOffset !== null ? belowFloor(hiringPlan.scheduledStaffedFor[intakeOffset], totalToDesign) : null;
+                          const planStaffedFor  = intakeOffset !== null ? belowFloor(hiringPlan.planStaffedFor[intakeOffset], totalToDesignPlanned) : null;
+                          // Above the floor these bouquets still wait on Design (a busy stretch
+                          // after a slow one), so only call it overstaffed at the floor.
+                          const schedOverstaffed = schedStaffedFor !== null && totalToDesign !== null && totalToDesign <= PRESERVATION_WEEKS;
+                          const planOverstaffed  = planStaffedFor !== null && totalToDesignPlanned !== null && totalToDesignPlanned <= PRESERVATION_WEEKS;
+                          const staffedForTip = `If these bouquets didn't have to dry, Design's schedule could finish them in about this many weeks. They still need ${PRESERVATION_WEEKS} weeks to dry, so the real date is under Total to design.`;
                           // For received cohorts, the bar below is "weeks until designed" —
                           // how much longer THIS cohort, already in the shop, has to wait.
                           // For not-yet-received weeks that hasn't happened yet, so the
@@ -6729,8 +6701,8 @@ export function SchedulePage({
                           // (intake to design-complete) instead — same total the "Total to
                           // design" column shows, matching what the old Future Turnaround
                           // table's single Turnaround column used to visualize.
-                          const barWeeks        = notYetIn ? totalToDesign        : weeksLeft;
-                          const barWeeksPlanned = notYetIn ? totalToDesignPlanned : weeksLeftPlanned;
+                          const barWeeks        = notYetIn ? (schedStaffedFor ?? totalToDesign)       : weeksLeft;
+                          const barWeeksPlanned = notYetIn ? (planStaffedFor ?? totalToDesignPlanned) : weeksLeftPlanned;
                           // Real per-cohort Fulfillment queue math (same data Fulfillment's
                           // "Weeks remaining until fulfilled" table shows) — replaces the old
                           // flat +2wk guess. Scheduled-only for now; doesn't yet reflect the
@@ -6877,44 +6849,44 @@ export function SchedulePage({
                                 ) : barWeeks === null ? (
                                   <span className="text-xs text-red-400 italic">not cleared in 104 wks</span>
                                 ) : (
-                                  <div className="space-y-1">
+                                  <div className="space-y-1" title={schedStaffedFor !== null || planStaffedFor !== null ? staffedForTip : undefined}>
                                     <div className="flex items-center gap-2">
-                                      <span className="text-[10px] text-slate-400 w-14 shrink-0">Scheduled</span>
-                                      {barWeeks === 0 ? (
+                                      <span className="text-[10px] text-slate-400 w-14 shrink-0">{schedStaffedFor !== null ? 'Staffed for' : 'Scheduled'}</span>
+                                      {barWeeks === 0 && !notYetIn ? (
                                         <span className="text-xs font-semibold text-indigo-700">this week</span>
                                       ) : (
                                         <>
                                           <div className="flex-1 bg-slate-100 rounded-full h-1.5 max-w-24">
-                                            <div className={`h-1.5 rounded-full ${schedNoWait ? 'bg-green-400' : barWeeks <= 4 ? 'bg-green-400' : barWeeks <= 8 ? 'bg-amber-400' : barWeeks <= 14 ? 'bg-orange-400' : 'bg-red-500'}`}
+                                            <div className={`h-1.5 rounded-full ${schedStaffedFor !== null ? 'bg-orange-400' : barWeeks <= 4 ? 'bg-green-400' : barWeeks <= 8 ? 'bg-amber-400' : barWeeks <= 14 ? 'bg-orange-400' : 'bg-red-500'}`}
                                               style={{ width: `${Math.min(100, (barWeeks / (notYetIn ? 20 : 16)) * 100)}%` }} />
                                           </div>
-                                          <span className={`text-[10px] font-medium whitespace-nowrap ${schedNoWait ? 'text-green-700' : barWeeks <= 4 ? 'text-green-700' : barWeeks <= 8 ? 'text-amber-700' : barWeeks <= 14 ? 'text-orange-700' : 'text-red-700'}`}>
+                                          <span className={`text-[10px] font-medium whitespace-nowrap ${schedStaffedFor !== null ? 'text-orange-700' : barWeeks <= 4 ? 'text-green-700' : barWeeks <= 8 ? 'text-amber-700' : barWeeks <= 14 ? 'text-orange-700' : 'text-red-700'}`}>
                                             ~{barWeeks} wk{barWeeks !== 1 ? 's' : ''}
                                           </span>
                                         </>
                                       )}
-                                      {schedNoWait && (
-                                        <span className="text-[9px] text-green-600 whitespace-nowrap" title="Design reaches these bouquets as soon as they finish drying">no design wait</span>
+                                      {schedOverstaffed && (
+                                        <span className="text-[9px] text-orange-500 whitespace-nowrap">overstaffed</span>
                                       )}
                                     </div>
                                     {barWeeksPlanned !== null && barWeeksPlanned !== barWeeks && (
                                       <div className="flex items-center gap-2">
                                         <span className="text-[10px] text-emerald-600 w-14 shrink-0">Planned</span>
-                                        {barWeeksPlanned === 0 ? (
+                                        {barWeeksPlanned === 0 && !notYetIn ? (
                                           <span className="text-xs font-semibold text-indigo-700">this week</span>
                                         ) : (
                                           <>
                                             <div className="flex-1 bg-slate-100 rounded-full h-1.5 max-w-24">
-                                              <div className={`h-1.5 rounded-full ${planNoWait ? 'bg-green-400' : barWeeksPlanned <= 4 ? 'bg-green-400' : barWeeksPlanned <= 8 ? 'bg-amber-400' : barWeeksPlanned <= 14 ? 'bg-orange-400' : 'bg-red-500'}`}
+                                              <div className={`h-1.5 rounded-full ${planStaffedFor !== null ? 'bg-orange-400' : barWeeksPlanned <= 4 ? 'bg-green-400' : barWeeksPlanned <= 8 ? 'bg-amber-400' : barWeeksPlanned <= 14 ? 'bg-orange-400' : 'bg-red-500'}`}
                                                 style={{ width: `${Math.min(100, (barWeeksPlanned / (notYetIn ? 20 : 16)) * 100)}%` }} />
                                             </div>
-                                            <span className={`text-[10px] font-semibold whitespace-nowrap ${planNoWait ? 'text-green-700' : barWeeksPlanned <= 4 ? 'text-green-700' : barWeeksPlanned <= 8 ? 'text-amber-700' : barWeeksPlanned <= 14 ? 'text-orange-700' : 'text-red-700'}`}>
+                                            <span className={`text-[10px] font-semibold whitespace-nowrap ${planStaffedFor !== null ? 'text-orange-700' : barWeeksPlanned <= 4 ? 'text-green-700' : barWeeksPlanned <= 8 ? 'text-amber-700' : barWeeksPlanned <= 14 ? 'text-orange-700' : 'text-red-700'}`}>
                                               ~{barWeeksPlanned} wk{barWeeksPlanned !== 1 ? 's' : ''}
                                             </span>
                                           </>
                                         )}
-                                        {planNoWait && (
-                                          <span className="text-[9px] text-green-600 whitespace-nowrap" title="Design reaches these bouquets as soon as they finish drying">no design wait</span>
+                                        {planOverstaffed && (
+                                          <span className="text-[9px] text-orange-500 whitespace-nowrap">overstaffed</span>
                                         )}
                                       </div>
                                     )}
@@ -6927,6 +6899,11 @@ export function SchedulePage({
                                     <div className={`text-xs font-semibold ${totalToDesign <= 10 ? 'text-green-700' : totalToDesign <= 18 ? 'text-amber-700' : 'text-red-700'}`}>
                                       ~{totalToDesign} wks <span className="font-normal text-slate-400">· {fmtShortDate(addDays(row.weekOf, totalToDesign * 7))}</span>
                                     </div>
+                                    {schedStaffedFor !== null && (
+                                      <div className="text-[10px] font-medium text-orange-600" title={staffedForTip}>
+                                        staffed for ~{schedStaffedFor} wk{schedStaffedFor !== 1 ? 's' : ''}
+                                      </div>
+                                    )}
                                     {totalToDesignPlanned !== null && totalToDesignPlanned !== totalToDesign && (
                                       <div className={`text-[10px] font-medium ${totalToDesignPlanned <= 10 ? 'text-emerald-600' : totalToDesignPlanned <= 18 ? 'text-amber-600' : 'text-red-600'}`}>
                                         planned ~{totalToDesignPlanned} wks · {fmtShortDate(addDays(row.weekOf, totalToDesignPlanned * 7))}
