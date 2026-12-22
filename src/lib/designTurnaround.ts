@@ -73,11 +73,12 @@ export function simulateStaffedTurnarounds(startQueue: number, graduatingByWeek:
   });
 }
 
-// What Design actually hands to Fulfillment each week: its capacity while there's
+// What Design still has to hand to Fulfillment each week: its capacity while there's
 // a backlog, but only the bouquets that finish drying once the queue is empty.
 // Same queue recurrence as simulateDesignTurnarounds, so both agree on the week
 // the queue runs out. startQueue already includes week 0's graduating cohort.
-// loggedThisWeek is this week's real output, used as-is when it exists.
+// Once this week's output is logged, those jobs are already in Fulfillment's
+// backlog, so week 0 is 0 rather than counting them twice.
 // Runs past the last tracked week (twice the tracked length, holding intake and
 // capacity steady), so a backlog that clears after it still shows the drop.
 export function projectDesignOutput(startQueue: number, graduatingByWeek: number[], frameCapacityByWeek: number[], loggedThisWeek?: number): number[] {
@@ -88,6 +89,32 @@ export function projectDesignOutput(startQueue: number, graduatingByWeek: number
     if (w > 0) queue += graduatingByWeek[tracked] ?? 0;
     const output = Math.min(queue, frameCapacityByWeek[tracked]);
     queue -= output;
-    return w === 0 ? loggedThisWeek ?? output : output;
+    return w === 0 && loggedThisWeek !== undefined ? 0 : output;
+  });
+}
+
+// Fulfillment has no drying stage: result[w] is how long the line standing in
+// week w, that week's arrivals included, takes to clear. Don't use it for Design
+// rows keyed by intake week, which don't join the line until PRESERVATION_WEEKS
+// later. startQueue is the backlog before any of arrivingByWeek joins it.
+export function simulateFulfillmentTurnarounds(startQueue: number, arrivingByWeek: number[], capacityByWeek: number[]): (number | null)[] {
+  const weeks = capacityByWeek.length;
+  // Runs past the tracked weeks for the same reason as simulateDesignTurnarounds.
+  const horizon = weeks * 2;
+  const capacityAt = (w: number) => capacityByWeek[Math.min(w, weeks - 1)] ?? 0;
+  // Arrivals may run past the tracked weeks (projectDesignOutput does); hold the
+  // last one steady only beyond what was given.
+  const arrivingAt = (w: number) => arrivingByWeek[Math.min(w, arrivingByWeek.length - 1)] ?? 0;
+  const lineByWeek: number[] = [startQueue + arrivingAt(0)];
+  for (let w = 0; w < weeks - 1; w++) {
+    lineByWeek.push(Math.max(0, lineByWeek[w] - capacityAt(w)) + arrivingAt(w + 1));
+  }
+  return lineByWeek.map((line, w) => {
+    let remaining = line;
+    for (let fw = w; fw < horizon; fw++) {
+      remaining -= capacityAt(fw);
+      if (remaining <= 0) return fw - w;
+    }
+    return null;
   });
 }

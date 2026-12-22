@@ -31,7 +31,7 @@ import {
   projectLocationIntake, estimateLocationBouquets, type IntakeProjectionInputs,
   type TeamActualRow,
 } from '@/lib/intakeHistory';
-import { PRESERVATION_WEEKS, projectDesignOutput, simulateDesignTurnarounds, simulateStaffedTurnarounds } from '@/lib/designTurnaround';
+import { PRESERVATION_WEEKS, projectDesignOutput, simulateDesignTurnarounds, simulateFulfillmentTurnarounds, simulateStaffedTurnarounds } from '@/lib/designTurnaround';
 import { useGrowthSettings } from '@/hooks/useGrowthSettings';
 import { useDistributionEstimate } from '@/hooks/useDistributionEstimate';
 import { useProductionAssignmentCounts } from '@/hooks/useProductionAssignmentCounts';
@@ -292,8 +292,7 @@ function preservationStaffingStatus(capacity: number, demand: number) {
 // (carried-over backlog + that week's Design output) against scheduled
 // capacity. Whatever capacity has no order to work on is idle — the
 // overstaffing the turnaround columns hide behind "~0 wks". Uses the same
-// queue recurrence as simulateDesignTurnaroundsUnclamped (week 0 works the
-// starting backlog, Design output joins from week 1), so a row reading
+// queue recurrence as simulateFulfillmentTurnarounds, so a row reading
 // "~0 wks" there is exactly a week with spare capacity here.
 interface FfStaffingWeek {
   available: number;   // orders that could be fulfilled this week
@@ -307,7 +306,7 @@ interface FfStaffingWeek {
 function simulateFfStaffing(startQueue: number, arrivingByWeek: number[], capacityByWeek: number[], hoursByWeek: number[]): FfStaffingWeek[] {
   let carry = Math.max(0, startQueue);
   return capacityByWeek.map((capacity, w) => {
-    const available = carry + (w === 0 ? 0 : (arrivingByWeek[w] ?? 0));
+    const available = carry + (arrivingByWeek[w] ?? 0);
     const processed = Math.min(available, capacity);
     const idleOrders = Math.max(0, capacity - available);
     const hours = hoursByWeek[w] ?? 0;
@@ -329,46 +328,6 @@ function ffStaffingStatus(week: FfStaffingWeek) {
     return { kind: 'over' as const, label: `~${Math.round(idleHours)}h idle (${Math.round(idleOrders)} orders of spare capacity) — overstaffed`, short: `~${Math.round(idleHours)}h idle`, text: 'text-amber-700', bg: 'bg-amber-50', border: 'border-amber-200' };
   }
   return { kind: 'ok' as const, label: 'correctly staffed', short: 'on target', text: 'text-green-700', bg: 'bg-green-50', border: 'border-green-200' };
-}
-
-// Pure FIFO simulation: given a starting designable queue, a per-week inflow of
-// cohorts graduating out of preservation, and a per-week design capacity (frames),
-// returns for each week w the total weeks (received → frame completed) for a bouquet
-// received in week w — or null if the queue never clears within the horizon.
-// Same simulation without the drying wait: result[w] is how long the queue
-// standing at week w takes to clear, i.e. the wait for work that ENTERS the
-// queue in week w. Used for Fulfillment, which has no drying stage. Don't use
-// it for Design rows keyed by intake week — those bouquets don't enter the
-// design queue until PRESERVATION_WEEKS later.
-function simulateDesignTurnaroundsUnclamped(startQueue: number, graduatingByWeek: number[], frameCapacityByWeek: number[]): (number | null)[] {
-  const weeks = frameCapacityByWeek.length;
-  // Same extended-horizon reasoning as simulateDesignTurnarounds above — see
-  // its comment for why this doesn't just stop at the array's edge.
-  const horizon = weeks * 2;
-  const capacityAt   = (w: number) => w < weeks ? frameCapacityByWeek[w] : (frameCapacityByWeek[weeks - 1] ?? 0);
-  // Arrivals may run past the tracked weeks (projectDesignOutput does); hold the
-  // last one steady only beyond what was given.
-  const graduatingAt = (w: number) => graduatingByWeek[Math.min(w, graduatingByWeek.length - 1)] ?? 0;
-  const queueAtStart: number[] = [startQueue];
-  for (let w = 0; w < horizon - 1; w++) {
-    const afterDrain    = Math.max(0, queueAtStart[w] - capacityAt(w));
-    const afterGraduate = afterDrain + graduatingAt(w + 1);
-    queueAtStart.push(afterGraduate);
-  }
-  return Array.from({ length: weeks }, (_, w) => {
-    // queueAtStart[w] already includes this week's own graduating cohort for
-    // every w >= 1 (added in by the recurrence above) — only queueAtStart[0]
-    // is the raw startQueue with week 0's cohort not yet folded in. Adding
-    // graduatingByWeek[w] unconditionally double-counted the cohort for
-    // every week after the first, inflating the "how overstaffed" read the
-    // same way the clamped version's turnaround was inflated.
-    let remaining = queueAtStart[w] + (w === 0 ? graduatingAt(0) : 0);
-    for (let fw = w; fw < horizon; fw++) {
-      remaining -= capacityAt(fw);
-      if (remaining <= 0) return fw - w;
-    }
-    return null;
-  });
 }
 
 // ─── StandardScheduleRows ──────────────────────────────────────────────────────
@@ -5617,8 +5576,9 @@ export function SchedulePage({
 
   const ffDerivedBacklogForPipeline = ffCohortIntake.totalDesigned - ffCohortIntake.alreadyFulfilled;
 
-  // Jobs reaching Fulfillment each week: Design's projected output, not its
-  // capacity. Once Design runs out of dry bouquets it finishes fewer than it's
+  // Jobs still to reach Fulfillment each week: Design's projected output, not its
+  // capacity. Zero for this week once it's logged, since ffDerivedBacklogForPipeline
+  // counts those jobs by then. Once Design runs out of dry bouquets it finishes fewer than it's
   // staffed for, and Fulfillment can't work on jobs that don't exist.
   const designOutputByWeek = useMemo(() =>
     projectDesignOutput(cohortIntake.remainingQueue, graduatingCohorts, designCapacityByWeek, cohortIntake.designedByWeek[isoMonday(0)]),
@@ -5629,7 +5589,7 @@ export function SchedulePage({
     [ffDerivedBacklogForPipeline, designOutputByWeek, ffCapacityByWeekForPipeline, ffWeekCapacityForPipeline]);
 
   const ffScheduledTurnaroundForPipeline = useMemo(() =>
-    simulateDesignTurnaroundsUnclamped(ffDerivedBacklogForPipeline, designOutputByWeek, ffCapacityByWeekForPipeline),
+    simulateFulfillmentTurnarounds(ffDerivedBacklogForPipeline, designOutputByWeek, ffCapacityByWeekForPipeline),
     [ffDerivedBacklogForPipeline, designOutputByWeek, ffCapacityByWeekForPipeline]);
 
   // "Planned" Fulfillment capacity — same hire-hours-carry-forward pattern as
@@ -5646,7 +5606,7 @@ export function SchedulePage({
   }, [ffCapacityByWeekForPipeline, settings.ffNewHireHours]);
 
   const ffPlanTurnaroundForPipeline = useMemo(() =>
-    simulateDesignTurnaroundsUnclamped(ffDerivedBacklogForPipeline, designOutputByWeek, ffPlanCapacityByWeekForPipeline),
+    simulateFulfillmentTurnarounds(ffDerivedBacklogForPipeline, designOutputByWeek, ffPlanCapacityByWeekForPipeline),
     [ffDerivedBacklogForPipeline, designOutputByWeek, ffPlanCapacityByWeekForPipeline]);
 
   const ffHistoricalRemainingForPipeline = useMemo(() => {
