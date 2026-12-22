@@ -375,14 +375,11 @@ function simulateDesignTurnarounds(startQueue: number, graduatingByWeek: number[
   });
 }
 
-// Same simulation, but treats each cohort as competing for capacity starting
-// in its own intake week instead of PRESERVATION_WEEKS later — i.e. pretends
-// there's no mandatory drying wait. Never used to decide anything real (a
-// bouquet genuinely can't be designed before it finishes drying, so the real
-// turnaround can never read below PRESERVATION_WEEKS) — purely a "how
-// overstaffed are we" gauge for weeks that have already hit that floor,
-// where the real number would otherwise just repeat PRESERVATION_WEEKS with
-// no sense of degree.
+// Same simulation without the drying wait: result[w] is how long the queue
+// standing at week w takes to clear, i.e. the wait for work that ENTERS the
+// queue in week w. Used for Fulfillment, which has no drying stage. Don't use
+// it for Design rows keyed by intake week — those bouquets don't enter the
+// design queue until PRESERVATION_WEEKS later.
 function simulateDesignTurnaroundsUnclamped(startQueue: number, graduatingByWeek: number[], frameCapacityByWeek: number[]): (number | null)[] {
   const weeks = frameCapacityByWeek.length;
   // Same extended-horizon reasoning as simulateDesignTurnarounds above — see
@@ -5510,23 +5507,9 @@ export function SchedulePage({
       ? simulateDesignTurnarounds(cohortIntake.remainingQueue, graduatingCohorts, planCapacity.map(f => f * trendRatio))
       : planTurnaround;
 
-    // Unclamped mirrors of the same four — see simulateDesignTurnaroundsUnclamped's
-    // comment. Only consulted once a week has already hit the real
-    // PRESERVATION_WEEKS floor, to size how overstaffed it is.
-    const scheduledTurnaroundUnclamped = simulateDesignTurnaroundsUnclamped(cohortIntake.remainingQueue, graduatingCohorts, baseCapacity);
-    const planTurnaroundUnclamped      = simulateDesignTurnaroundsUnclamped(cohortIntake.remainingQueue, graduatingCohorts, planCapacity);
-    const scheduledTurnaroundTrendUnclamped = trendRatio !== null
-      ? simulateDesignTurnaroundsUnclamped(cohortIntake.remainingQueue, graduatingCohorts, baseCapacity.map(f => f * trendRatio))
-      : scheduledTurnaroundUnclamped;
-    const planTurnaroundTrendUnclamped = trendRatio !== null
-      ? simulateDesignTurnaroundsUnclamped(cohortIntake.remainingQueue, graduatingCohorts, planCapacity.map(f => f * trendRatio))
-      : planTurnaroundUnclamped;
-
     return {
       scheduledHours, plannedHours, planTurnaround, scheduledTurnaround, hireHoursByWeek,
       scheduledTurnaroundTrend, planTurnaroundTrend, hoursPerFrame,
-      scheduledTurnaroundUnclamped, planTurnaroundUnclamped,
-      scheduledTurnaroundTrendUnclamped, planTurnaroundTrendUnclamped,
       baseCapacity, planCapacity,
     };
   }, [weeklyTotals, designCapacityByWeek, designers, settings.newHireHours, settings.designHours, teamActuals, cohortIntake.remainingQueue, graduatingCohorts]);
@@ -6733,31 +6716,12 @@ export function SchedulePage({
                           const weeksLeftPlanned = done ? null : row.designCompleteWeekPlanned;
                           const totalToDesign        = (!done && weeksLeft !== null) ? row.weeksElapsed + weeksLeft : null;
                           const totalToDesignPlanned = (!done && weeksLeftPlanned !== null) ? row.weeksElapsed + weeksLeftPlanned : null;
-                          // Not-yet-received weeks route through the aggregate simulation,
-                          // which floors at PRESERVATION_WEEKS — a bouquet genuinely can't be
-                          // designed before it finishes drying, so the real number can never
-                          // read below that. But hitting the floor exactly means capacity isn't
-                          // the constraint at all, which is worth surfacing as a real "how
-                          // overstaffed" number instead of just repeating the floor with no
-                          // sense of degree — swap in the unclamped (drying-wait-free) figure
-                          // whenever the floor is hit.
-                          const futureWeekIdx = notYetIn ? -row.weeksElapsed : null;
-                          // The floor is a from-INTAKE concept (a bouquet needs 8 weeks from
-                          // ITS OWN receipt before it can be designed) — comparing weeksLeft
-                          // (from TODAY, which for a week w row is w + designTotal, always
-                          // >= w) against the floor meant this could only ever fire for rows
-                          // within the first 8 weeks, structurally never for anything further
-                          // out. totalToDesign/-Planned already collapse to the from-intake
-                          // total for these rows (weeksElapsed + weeksLeft = -w + w + designTotal
-                          // = designTotal), so that's the right thing to floor-check instead.
-                          const schedOverstaffed = totalToDesign        !== null && totalToDesign        <= PRESERVATION_WEEKS;
-                          const planOverstaffed  = totalToDesignPlanned !== null && totalToDesignPlanned <= PRESERVATION_WEEKS;
-                          const schedUnclampedTotal = (futureWeekIdx !== null && schedOverstaffed) ? hiringPlan.scheduledTurnaroundUnclamped[futureWeekIdx] : null;
-                          const planUnclampedTotal  = (futureWeekIdx !== null && planOverstaffed)  ? hiringPlan.planTurnaroundUnclamped[futureWeekIdx]      : null;
-                          const schedDisplayWeeks = schedUnclampedTotal !== null ? futureWeekIdx! + schedUnclampedTotal : weeksLeft;
-                          const planDisplayWeeks  = planUnclampedTotal  !== null ? futureWeekIdx! + planUnclampedTotal  : weeksLeftPlanned;
-                          const totalToDesignDisplay        = schedUnclampedTotal !== null ? schedUnclampedTotal : totalToDesign;
-                          const totalToDesignPlannedDisplay = planUnclampedTotal  !== null ? planUnclampedTotal  : totalToDesignPlanned;
+                          // Not-yet-received weeks floor at PRESERVATION_WEEKS: a bouquet
+                          // can't be designed before it finishes drying. Landing exactly on
+                          // the floor means Design gets to it as soon as it's dry, so tag it
+                          // as "no design wait" — but always show the real turnaround/date.
+                          const schedNoWait = notYetIn && totalToDesign        !== null && totalToDesign        <= PRESERVATION_WEEKS;
+                          const planNoWait  = notYetIn && totalToDesignPlanned !== null && totalToDesignPlanned <= PRESERVATION_WEEKS;
                           // For received cohorts, the bar below is "weeks until designed" —
                           // how much longer THIS cohort, already in the shop, has to wait.
                           // For not-yet-received weeks that hasn't happened yet, so the
@@ -6765,8 +6729,8 @@ export function SchedulePage({
                           // (intake to design-complete) instead — same total the "Total to
                           // design" column shows, matching what the old Future Turnaround
                           // table's single Turnaround column used to visualize.
-                          const barWeeks        = notYetIn ? totalToDesignDisplay        : schedDisplayWeeks;
-                          const barWeeksPlanned = notYetIn ? totalToDesignPlannedDisplay : planDisplayWeeks;
+                          const barWeeks        = notYetIn ? totalToDesign        : weeksLeft;
+                          const barWeeksPlanned = notYetIn ? totalToDesignPlanned : weeksLeftPlanned;
                           // Real per-cohort Fulfillment queue math (same data Fulfillment's
                           // "Weeks remaining until fulfilled" table shows) — replaces the old
                           // flat +2wk guess. Scheduled-only for now; doesn't yet reflect the
@@ -6921,16 +6885,16 @@ export function SchedulePage({
                                       ) : (
                                         <>
                                           <div className="flex-1 bg-slate-100 rounded-full h-1.5 max-w-24">
-                                            <div className={`h-1.5 rounded-full ${schedUnclampedTotal !== null ? 'bg-orange-400' : barWeeks <= 4 ? 'bg-green-400' : barWeeks <= 8 ? 'bg-amber-400' : barWeeks <= 14 ? 'bg-orange-400' : 'bg-red-500'}`}
+                                            <div className={`h-1.5 rounded-full ${schedNoWait ? 'bg-green-400' : barWeeks <= 4 ? 'bg-green-400' : barWeeks <= 8 ? 'bg-amber-400' : barWeeks <= 14 ? 'bg-orange-400' : 'bg-red-500'}`}
                                               style={{ width: `${Math.min(100, (barWeeks / (notYetIn ? 20 : 16)) * 100)}%` }} />
                                           </div>
-                                          <span className={`text-[10px] font-medium whitespace-nowrap ${schedUnclampedTotal !== null ? 'text-orange-700' : barWeeks <= 4 ? 'text-green-700' : barWeeks <= 8 ? 'text-amber-700' : barWeeks <= 14 ? 'text-orange-700' : 'text-red-700'}`}>
+                                          <span className={`text-[10px] font-medium whitespace-nowrap ${schedNoWait ? 'text-green-700' : barWeeks <= 4 ? 'text-green-700' : barWeeks <= 8 ? 'text-amber-700' : barWeeks <= 14 ? 'text-orange-700' : 'text-red-700'}`}>
                                             ~{barWeeks} wk{barWeeks !== 1 ? 's' : ''}
                                           </span>
                                         </>
                                       )}
-                                      {schedUnclampedTotal !== null && (
-                                        <span className="text-[9px] text-orange-500 whitespace-nowrap">overstaffed</span>
+                                      {schedNoWait && (
+                                        <span className="text-[9px] text-green-600 whitespace-nowrap" title="Design reaches these bouquets as soon as they finish drying">no design wait</span>
                                       )}
                                     </div>
                                     {barWeeksPlanned !== null && barWeeksPlanned !== barWeeks && (
@@ -6941,16 +6905,16 @@ export function SchedulePage({
                                         ) : (
                                           <>
                                             <div className="flex-1 bg-slate-100 rounded-full h-1.5 max-w-24">
-                                              <div className={`h-1.5 rounded-full ${planUnclampedTotal !== null ? 'bg-orange-400' : barWeeksPlanned <= 4 ? 'bg-green-400' : barWeeksPlanned <= 8 ? 'bg-amber-400' : barWeeksPlanned <= 14 ? 'bg-orange-400' : 'bg-red-500'}`}
+                                              <div className={`h-1.5 rounded-full ${planNoWait ? 'bg-green-400' : barWeeksPlanned <= 4 ? 'bg-green-400' : barWeeksPlanned <= 8 ? 'bg-amber-400' : barWeeksPlanned <= 14 ? 'bg-orange-400' : 'bg-red-500'}`}
                                                 style={{ width: `${Math.min(100, (barWeeksPlanned / (notYetIn ? 20 : 16)) * 100)}%` }} />
                                             </div>
-                                            <span className={`text-[10px] font-semibold whitespace-nowrap ${planUnclampedTotal !== null ? 'text-orange-700' : barWeeksPlanned <= 4 ? 'text-green-700' : barWeeksPlanned <= 8 ? 'text-amber-700' : barWeeksPlanned <= 14 ? 'text-orange-700' : 'text-red-700'}`}>
+                                            <span className={`text-[10px] font-semibold whitespace-nowrap ${planNoWait ? 'text-green-700' : barWeeksPlanned <= 4 ? 'text-green-700' : barWeeksPlanned <= 8 ? 'text-amber-700' : barWeeksPlanned <= 14 ? 'text-orange-700' : 'text-red-700'}`}>
                                               ~{barWeeksPlanned} wk{barWeeksPlanned !== 1 ? 's' : ''}
                                             </span>
                                           </>
                                         )}
-                                        {planUnclampedTotal !== null && (
-                                          <span className="text-[9px] text-orange-500 whitespace-nowrap">overstaffed</span>
+                                        {planNoWait && (
+                                          <span className="text-[9px] text-green-600 whitespace-nowrap" title="Design reaches these bouquets as soon as they finish drying">no design wait</span>
                                         )}
                                       </div>
                                     )}
@@ -6958,14 +6922,14 @@ export function SchedulePage({
                                 )}
                               </td>
                               <td className="px-3 py-2 text-center">
-                                {totalToDesignDisplay !== null ? (
+                                {totalToDesign !== null ? (
                                   <div className="space-y-0.5">
-                                    <div className={`text-xs font-semibold ${schedUnclampedTotal !== null ? 'text-orange-700' : totalToDesignDisplay <= 10 ? 'text-green-700' : totalToDesignDisplay <= 18 ? 'text-amber-700' : 'text-red-700'}`}>
-                                      ~{totalToDesignDisplay} wks <span className="font-normal text-slate-400">· {fmtShortDate(addDays(row.weekOf, totalToDesignDisplay * 7))}</span>
+                                    <div className={`text-xs font-semibold ${totalToDesign <= 10 ? 'text-green-700' : totalToDesign <= 18 ? 'text-amber-700' : 'text-red-700'}`}>
+                                      ~{totalToDesign} wks <span className="font-normal text-slate-400">· {fmtShortDate(addDays(row.weekOf, totalToDesign * 7))}</span>
                                     </div>
-                                    {totalToDesignPlannedDisplay !== null && totalToDesignPlannedDisplay !== totalToDesignDisplay && (
-                                      <div className={`text-[10px] font-medium ${planUnclampedTotal !== null ? 'text-orange-600' : totalToDesignPlannedDisplay <= 10 ? 'text-emerald-600' : totalToDesignPlannedDisplay <= 18 ? 'text-amber-600' : 'text-red-600'}`}>
-                                        planned ~{totalToDesignPlannedDisplay} wks · {fmtShortDate(addDays(row.weekOf, totalToDesignPlannedDisplay * 7))}
+                                    {totalToDesignPlanned !== null && totalToDesignPlanned !== totalToDesign && (
+                                      <div className={`text-[10px] font-medium ${totalToDesignPlanned <= 10 ? 'text-emerald-600' : totalToDesignPlanned <= 18 ? 'text-amber-600' : 'text-red-600'}`}>
+                                        planned ~{totalToDesignPlanned} wks · {fmtShortDate(addDays(row.weekOf, totalToDesignPlanned * 7))}
                                       </div>
                                     )}
                                   </div>
