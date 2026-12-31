@@ -24,7 +24,9 @@ export async function GET(req: NextRequest) {
       .from('biweekly_bloom_updates')
       .select('id, sent_at, rows')
       .eq('location', location)
-      .order('sent_at', { ascending: false });
+      .not('sent_at', 'is', null)
+      .order('sent_at', { ascending: false })
+      .order('id', { ascending: false });
     if (error) throw error;
     return NextResponse.json({ updates: data ?? [] });
   } catch (e) {
