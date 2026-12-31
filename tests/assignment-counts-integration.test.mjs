@@ -85,3 +85,41 @@ test('weekly actuals add fulfilled recreations to Fulfillment only', async () =>
     assert.deepEqual(row.counts, { design: 14, preservation: 14, fulfillment: 16, resin: 0 });
   } finally { globalThis.fetch = originalFetch; }
 });
+
+test('the Design order list follows design credit, not who holds the frame now', async () => {
+  process.env.PF_API_URL = 'https://test.invalid';
+  process.env.PF_API_EMAIL = 'test@example.com';
+  process.env.PF_API_PASSWORD = 'test-only';
+  const originalFetch = globalThis.fetch;
+  const bodies = [];
+  globalThis.fetch = async (input, options) => {
+    const path = new URL(String(input)).pathname;
+    if (path === '/Authentication/Login') return Response.json({ jwt: 'test-only' });
+    if (path === '/User/WithRole') return Response.json({ items: [
+      { uuid: 'a', firstName: 'Chloe', lastName: 'Leonard' },
+      { uuid: 'b', firstName: 'Chloe', lastName: 'Jensen' },
+    ] });
+    assert.equal(path, '/OrderProducts/ForUser');
+    const body = JSON.parse(String(options?.body));
+    bodies.push(body);
+    if (body.userUuid !== 'a' || !body.startDate.startsWith('2026-12-15')) return Response.json({ items: [], totalPages: 0 });
+    return Response.json({ totalPages: 1, items: body.designCredit
+      ? [
+        { uuid: 'handedOver', shopifyOrderName: '#2', productTitle: 'Pressed Frame', assignedToUserUuid: 'z' },
+        { uuid: 'kept', shopifyOrderName: '#1', productTitle: 'Pressed Frame', assignedToUserUuid: 'a', preservationUserUuid: 'a' },
+        { uuid: 'resin', shopifyOrderName: '#3', productTitle: 'Resin Ring', assignedToUserUuid: 'a', workflowProfile: 'resinNoBlooms' },
+      ]
+      : [{ uuid: 'held', shopifyOrderName: '#4', productTitle: 'Pressed Frame', preservationUserUuid: 'a' }] });
+  };
+  try {
+    const { fetchAssignedOrderProducts } = await import('../src/lib/assignment-counts.ts');
+    const design = await fetchAssignedOrderProducts('Chloe Jensen', 'design', '2026-12-14', '2026-12-20');
+    assert.deepEqual(design.items.map(i => i.uuid), ['kept', 'handedOver']);
+    assert.ok(design.items.every(i => i.otherStages.length === 0));
+    assert.ok(bodies.every(b => b.designCredit === true));
+    bodies.length = 0;
+    const preservation = await fetchAssignedOrderProducts('Chloe Jensen', 'preservation', '2026-12-14', '2026-12-20');
+    assert.deepEqual(preservation.items.map(i => i.uuid), ['held']);
+    assert.ok(bodies.every(b => !('designCredit' in b)));
+  } finally { globalThis.fetch = originalFetch; }
+});
