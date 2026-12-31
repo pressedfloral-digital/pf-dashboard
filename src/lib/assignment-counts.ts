@@ -2,10 +2,10 @@
  * Direct Pressed Floral assignment counts using the same attribution and
  * UTC calendar as Support Assistant, excluding non-production products.
  *
- * The .NET endpoint returns the number of order products currently attributed
- * to a user for Preservation, Design, and Fulfillment, filtered by each
- * department's assignment timestamp. Reassignments therefore move attribution
- * in both this dashboard and Support Assistant.
+ * Preservation and Fulfillment count the order products a user currently holds,
+ * by that department's assignment timestamp, so reassigning moves them. Design
+ * counts finished work: a frame belongs to whoever first completed it, on that
+ * date, and reassigning it later does not move the credit.
  */
 import { pfGet, pfPost } from '@/lib/pf-api';
 import { assignmentDates, createSingleFlight, sumCounts, validateBatch, zeroCounts, type BatchResponse, type Counts } from '@/lib/assignment-batch';
@@ -337,7 +337,11 @@ interface DeptOrderProduct {
 // five repeats, five missing, #57736 among them). Asking one day at a time
 // keeps almost every request to a single page, and de-duplicating by uuid
 // stops a repeat from showing twice when a day still runs past one page.
-async function listOrderProductsForAccountDay(account: { uuid: string }, day: string): Promise<OrderProductSummaryDTO[]> {
+//
+// designCredit lists the frames the person is credited with designing that day,
+// by the same rule as the counts, whoever holds them now. Otherwise the list is
+// what the person holds, across all three stages.
+async function listOrderProductsForAccountDay(account: { uuid: string }, day: string, designCredit = false): Promise<OrderProductSummaryDTO[]> {
   const rows: OrderProductSummaryDTO[] = [];
   const pageSize = 50;
   for (let pageNumber = 1; pageNumber <= 40; pageNumber++) {
@@ -346,6 +350,7 @@ async function listOrderProductsForAccountDay(account: { uuid: string }, day: st
       activeStatusesOnly: false,
       assignedThisWeek: false,
       ...rangeBounds(day, day),
+      ...(designCredit ? { designCredit } : {}),
       pageNumber,
       pageSize,
     });
@@ -354,6 +359,14 @@ async function listOrderProductsForAccountDay(account: { uuid: string }, day: st
     if (items.length < pageSize || (page.totalPages != null && pageNumber >= page.totalPages)) break;
   }
   return rows;
+}
+
+/** The order products behind a person's Design count for one day. */
+async function listDesignCredits(accounts: AssignableStaff[], day: string): Promise<DeptOrderProduct[]> {
+  const perAccount = await Promise.all(accounts.map(account => listOrderProductsForAccountDay(account, day, true)));
+  return perAccount.flat()
+    .filter(row => !isResinWorkflow(row.workflowProfile))
+    .map(row => ({ row, otherStages: [] })); // the rule already dates Design alone
 }
 
 async function listTargetOrderProducts(
@@ -479,7 +492,10 @@ export async function fetchAssignedOrderProducts(
   const seen = new Set<string>();
   const rows: DeptOrderProduct[] = [];
   for (const day of assignmentDates(start, end)) {
-    for (const r of deptOrderProducts(await listTargetOrderProducts(accounts, day, day), department)) {
+    const listed = department === 'design'
+      ? await listDesignCredits(accounts, day)
+      : deptOrderProducts(await listTargetOrderProducts(accounts, day, day), department);
+    for (const r of listed) {
       if (seen.has(r.row.uuid)) continue;
       seen.add(r.row.uuid);
       rows.push(r);
